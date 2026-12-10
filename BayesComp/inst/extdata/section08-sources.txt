@@ -1,0 +1,17 @@
+Section 8 analysis inputs
+
+rg-lake-acidity.csv. The 155 EPA Eastern Lake Survey log(ANC + 50)
+observations from Richardson and Green's mixture examples.
+Source: https://people.maths.bris.ac.uk/~mapjg/mixdata
+The course fit uses the recorded values without survey weights.
+
+white-sands-samples.csv. Seed and pollen ages with reported laboratory
+standard deviations for two White Sands horizons. Four records from the
+course analysis of Springer et al. (2026), Table S4, DOI 10.1126/sciadv.aeh0707.
+The sample and lab identifiers are preserved.
+
+intcal20-19-27ka.csv. Calendar age, conventional radiocarbon age, and
+calibration standard deviation in years. Selected rows covering the
+19,000 to 27,000 calendar-years-BP analysis interval.
+Reimer et al. (2020), DOI 10.1017/RDC.2020.41.
+Source: https://intcal.org/curves/intcal20.14c

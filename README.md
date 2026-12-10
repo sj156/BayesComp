@@ -1,11 +1,7 @@
 # BayesComp
 
 R package and computational companion for STA5001 Bayesian & Computational
-Statistics. Section numbers follow the lecture notes. The companion currently
-covers Sections 1–7. Sections 1–6 each contain a computational companion
-with worked examples and a separate homework handout. Section 7 contains
-investigations that extend the Gibbs sampling examples in the notes. Each
-document has an R Markdown source and rendered HTML.
+Statistics. Section numbers follow the lecture notes. Each of the 13 sections has a companion with executable examples. Sections 1–6 also have homework handouts.
 
 | Section | Computational companion | Homework handout | Homework data |
 | --- | --- | --- | --- |
@@ -16,6 +12,12 @@ document has an R Markdown source and rendered HTML.
 | 5. Bayesian Model Uncertainty | [R Markdown](section-05/section-05.Rmd) · [HTML](section-05/section-05.html) | [R Markdown](section-05/homework-05.Rmd) · [HTML](section-05/homework-05.html) | [CSV](BayesComp/data/hw05_process_loss.csv) |
 | 6. Direct Simulation and Importance Sampling | [R Markdown](section-06/section-06.Rmd) · [HTML](section-06/section-06.html) | [R Markdown](section-06/homework-06.Rmd) · [HTML](section-06/homework-06.html) | [CSV](BayesComp/data/hw06_latency.csv) |
 | 7. Gibbs Sampling Investigations | [R Markdown](section-07/section-07.Rmd) · [HTML](section-07/section-07.html) | — | — |
+| 8. Metropolis–Hastings Sampling | [R Markdown](section-08/section-08.Rmd) · [HTML](section-08/section-08.html) | — | — |
+| 9. Data Augmentation | [R Markdown](section-09/section-09.Rmd) · [HTML](section-09/section-09.html) | — | — |
+| 10. Hamiltonian Monte Carlo | [R Markdown](section-10/section-10.Rmd) · [HTML](section-10/section-10.html) | — | — |
+| 11. Markov Chain Monte Carlo Foundations | [R Markdown](section-11/section-11.Rmd) · [HTML](section-11/section-11.html) | — | — |
+| 12. Laplace Approximation | [R Markdown](section-12/section-12.Rmd) · [HTML](section-12/section-12.html) | — | — |
+| 13. Variational Bayes | [R Markdown](section-13/section-13.Rmd) · [HTML](section-13/section-13.html) | — | — |
 
 Download an HTML file and open it in a browser to see the code, results, and
 figures. Each HTML file is generated from the R Markdown source beside it
@@ -24,11 +26,11 @@ shared functions, data, lecture figures, and the render script.
 
 ## Knit a companion or handout
 
-Install the rendering dependencies and the package from GitHub.
+Install the rendering dependencies, including BayesLogit for the exact Pólya–Gamma sampler in Section 9. Install the course package from the same checkout as the notebooks.
 
 ```r
-install.packages(c("remotes", "rmarkdown"))
-remotes::install_github("sj156/BayesComp", subdir = "BayesComp")
+install.packages(c("rmarkdown", "BayesLogit"))
+install.packages("BayesComp", repos = NULL, type = "source")  # from the repository root
 ```
 
 Open the companion or homework source in RStudio and choose **Knit**.
@@ -47,20 +49,15 @@ The [data generator](BayesComp/tools/generate-homework-data.R) records the seeds
 and generating models. To reproduce the CSVs from the repository root, run
 `Rscript --vanilla BayesComp/tools/generate-homework-data.R`.
 
-## School-means example
+## Worked examples and package functions
 
-Section 3.3 demonstrates the Gaussian update on the six constructed schools
-one step at a time, then uses the package to evaluate the same update across
-the integration grid. It shows how to specify the prior, check the accuracy of
-the quadrature, compare schools, and generate joint posterior draws and
-predictions.
+The [section-by-section guide](docs/companion-alignment.md) pairs the classroom example with a computational investigation in each notebook.
 
-- `school_means` contains the six observed means and sample sizes.
-- `school_means_conditional()` returns the conditional posterior parameters
-  across values of the between-school standard deviation.
-- `school_means_log_likelihood()` integrates out the Gaussian parameters.
-- `school_means_grid()` combines the marginal likelihood with a supplied
-  scale prior and returns quadrature weights and a posterior CDF.
+- Sections 3 and 6 use the Eight Schools data and the school-means conditional and quadrature functions. The package also includes the six-school teaching dataset.
+- Sections 8–11 use log Metropolis–Hastings acceptance probabilities, batch-means standard errors, a slice-based NUTS transition and exact finite-chain calculations.
+- Section 13 uses sequential and parallel Gaussian CAVI sweeps. The notebook compares optimization progress with the uncertainty remaining at the best product fit.
+
+See the [input provenance](BayesComp/inst/extdata/SOURCES.md) for the classroom datasets and saved network quantities.
 
 ## Rebuild from a checkout
 

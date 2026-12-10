@@ -25,8 +25,31 @@ notes_figure <- function(file) {
 Work through the examples in order. Section numbers follow the STA5001
 lecture notes, which develop the models and algorithms used here. Open
 `section-05.Rmd` in RStudio and choose **Knit** to reproduce the outputs.
-Install BayesComp with `remotes::install_github("sj156/BayesComp", subdir = "BayesComp")`
-to use the lecture-note figures included in this section.
+From the repository root, run `R CMD INSTALL BayesComp` in a terminal to install the matching package and figures.
+
+# Section 5.1 — Relative support and absolute fit
+
+The slides compare two fixed Gaussian means, 0 and 1, for six independent unit-variance observations. With equal model probabilities, how can one model win overwhelmingly while predicting the observations poorly?
+
+```{r relative-support, fig.cap="Each curve gives the sampling density of the six-observation mean under one candidate. The line marks the observed mean."}
+observed <- seq(2, 4, by = .4)
+n_obs <- length(observed)
+means <- c(0, 1)
+log_evidence <- vapply(means, function(m) sum(dnorm(observed, m, 1, log = TRUE)), numeric(1))
+relative_support <- plogis(diff(log_evidence))
+se_mean <- 1 / sqrt(n_obs)
+absolute_tail <- 2 * pnorm(-abs(mean(observed) - 1) / se_mean)
+print(c(model1_probability = relative_support, model1_two_sided_tail = absolute_tail))
+z <- seq(-1.5, 3.5, length.out = 401)
+matplot(z, sapply(means, function(m) dnorm(z, m, se_mean)),
+        type = "l", lwd = 2, col = c("#266380","#A64C28"),
+        xlab = "Sample mean", ylab = "Sampling density")
+abline(v = mean(observed), lty = 3)
+legend("topleft", c("Mean 0","Mean 1"), lty = 1:2,
+       col = c("#266380","#A64C28"), bty = "n")
+```
+
+The posterior odds compare the two proposed sampling laws. Even under the winning model the observed mean lies 4.90 standard errors above its expectation.
 
 # Section 5.2 — Evidence and prior sensitivity
 
@@ -70,6 +93,41 @@ notes_figure("section52-evidence-sensitivity.png")
 The two broad priors give almost the same conditional mean estimate, but
 very different evidence. As an extension, change the observed value to
 zero and explain the direction of every Bayes factor.
+
+## Twelve days of demand and one weekly capacity decision
+
+The slides use 12 artificial daily totals with equal exposure. Both models put a Gamma(2,1) shape–rate prior on the mean. The second model allows overdispersion through a negative-binomial sampling law with size 2. Integrate the same mean parameter separately under each likelihood. For a future week, all seven days share a single rate.
+
+```{r demand-evidence, fig.cap="Weekly overload probabilities at each capacity. The horizontal line marks the 5% design target."}
+daily <- c(0,0,1,1,1,2,2,2,3,4,5,7)
+lambda <- seq(.0005, 18, by = .001)
+log_kernel <- function(hetero) {
+  log_prior <- dgamma(lambda, shape = 2, rate = 1, log = TRUE)
+  for (v in daily)
+    log_prior <- log_prior + if (hetero) dnbinom(v, size = 2, mu = lambda, log = TRUE) else
+      dpois(v, lambda, log = TRUE)
+  log_prior
+}
+lp <- sapply(c(FALSE, TRUE), log_kernel)
+log_m <- apply(lp, 2, function(v) max(v) + log(sum(exp(v-max(v))) * .001))
+mass <- apply(lp, 2, function(v) {w <- exp(v-max(v)); w/sum(w)})
+model_w <- exp(log_m - max(log_m)); model_w <- model_w / sum(model_w)
+capacity <- 12:40
+weekly <- t(vapply(capacity, function(k) c(
+  sum(mass[,1] * ppois(k, 7*lambda, lower.tail=FALSE)),
+  sum(mass[,2] * pnbinom(k, size=14, mu=7*lambda, lower.tail=FALSE))), numeric(2)))
+risk <- drop(weekly %*% model_w)
+colnames(weekly) <- c("Poisson", "Negative binomial")
+print(c(BF = exp(diff(log_m)), weekly_capacity = min(capacity[risk <= .05])))
+stopifnot(abs(exp(diff(log_m)) - 3.7831) < .001, min(capacity[risk <= .05]) == 29)
+matplot(capacity,cbind(weekly,risk),type="l",lwd=2,lty=1:3,
+        col=c("grey45","#A64C28","#266380"),xlab="Weekly capacity",ylab="P(total > capacity)")
+abline(h=.05,lty=3)
+legend("topright",c(colnames(weekly),"Model average"),lty=1:3,
+       col=c("grey45","#A64C28","#266380"),bty="n")
+```
+
+The model-averaged 95th percentile is 29 units. Integrating each model's weekly distribution before averaging preserves the dependence induced by the common rate.
 
 # Section 5.3 — Prior probabilities over model sizes
 
@@ -216,5 +274,61 @@ legend('topright',c('Equal model priors','Inclusion probability 1/4'),
 As an extension, vary $g_0$ over $1,5,25$ and recompute both model
 weights and within-model predictive variances. Changing only the weights
 would miss the scale's effect on the conditional predictions.
+
+## Predict timber volume for a standing black cherry tree
+
+Fit the two models from the slides to the 31 trees in `datasets::trees`. Despite the column name `Girth`, the recorded measurement is trunk **diameter** in inches. The new tree has diameter 12 inches and height 80 feet. Both models include an intercept, use $g=n$, and receive equal prior probability.
+
+```{r timber-forecast, fig.cap="Predictive survival functions for timber volume. The vertical line marks 30 cubic feet."}
+timber <- datasets::trees
+new_tree <- c(Girth = 12, Height = 80)
+timber_fit <- function(cols) {
+  X <- scale(as.matrix(timber[,cols,drop=FALSE]),center=TRUE,scale=FALSE)
+  z <- unname(new_tree[cols] - attr(X,"scaled:center"))
+  y <- timber$Volume; n <- length(y); h <- n/(1+n)
+  gram <- crossprod(X)
+  b <- solve(gram,crossprod(X,y-mean(y)))
+  r2 <- sum((X %*% b)^2)/sum((y-mean(y))^2)
+  c(log_bf = -ncol(X)/2*log1p(n) - (n-1)/2*log1p(-h*r2),
+    location = mean(y) + h*sum(z*b),
+    scale = sqrt(var(y)*(1-h*r2)*(1+1/n+h*sum(z*solve(gram,z)))))
+}
+fit <- rbind(D=timber_fit("Girth"), DH=timber_fit(c("Girth","Height")))
+w <- exp(fit[,1]-max(fit[,1])); w <- w/sum(w)
+thresholds <- seq(10,45,by=.25)
+tails <- sapply(1:2,function(j) pt((thresholds-fit[j,2])/fit[j,3],30,lower.tail=FALSE))
+mix_tail <- drop(tails %*% w)
+print(cbind(fit,weight=w,p_above_30=tails[thresholds==30,]))
+stopifnot(abs(mix_tail[thresholds==30]-.1681)<.0002)
+matplot(thresholds,cbind(tails,mix_tail),type="l",lty=1:3,lwd=2,
+        col=c("grey45","#A64C28","#266380"),xlab="Volume threshold (cubic feet)",
+        ylab="Predictive exceedance probability")
+abline(v=30,lty=3)
+legend("topright",c("Diameter","Diameter and height","Model average"),lty=1:3,
+       col=c("grey45","#A64C28","#266380"),bty="n")
+```
+
+### Sensitivity to the slope-prior scale
+
+The lecture obtains the leading BIC penalty by expanding the integrated likelihood. Compare this approximation with exact $g=n$ evidence for the same timber candidates. Then average conditional Bayes factors under a proper hyperprior with uniform shrinkage $h=g/(1+g)$. This gives $p(g)=(1+g)^{-2}$ on $g>0$.
+
+```{r timber-priors}
+candidates <- list(D=lm(Volume~Girth,trees),DH=lm(Volume~Girth+Height,trees))
+evidence <- t(vapply(candidates,function(mod) {
+  R2 <- summary(mod)$r.squared; n <- nobs(mod); k <- length(coef(mod))-1
+  logbf <- function(h) (k/2)*log1p(-h) - ((n-1)/2)*log1p(-h*R2)
+  # Shift the integrand so very large log Bayes factors remain numerically stable.
+  peak <- optimize(logbf,c(0,1),maximum=TRUE)$objective
+  mixed <- peak + log(integrate(function(h) exp(logbf(h)-peak),0,1)$value)
+  c(fixed=logbf(n/(n+1)),hyper_g=mixed,BIC=-BIC(mod)/2)
+},numeric(3)))
+# Each column uses its own common intercept-only or additive reference constant.
+print(rbind(log_odds_DH_over_D=evidence[2,]-evidence[1,],
+            prob_DH=plogis(evidence[2,]-evidence[1,])))
+```
+
+The BIC calculation uses only the maximized likelihood and dimension penalty. Fixed and averaged $g$ calculations also incorporate prior scale.
+
+The two probabilities of exceeding 30 cubic feet differ by about seven percentage points. Their posterior-weighted average gives a chance of about one in six.
 
 R `r getRversion()` · BayesComp `r utils::packageVersion('BayesComp')`

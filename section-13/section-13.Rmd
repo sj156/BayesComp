@@ -1,0 +1,290 @@
+---
+title: "Section 13 — Variational Bayes"
+subtitle: "STA5001 R Computational Companion"
+author: "STA5001 Bayesian & Computational Statistics"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: show
+    code_download: true
+    self_contained: true
+    math_method: mathml
+---
+
+# 13.1 Variational posterior approximation
+
+## Which contrasts lose uncertainty under a product fit?
+
+Start with the unit-variance Gaussian posterior from the opening slide, with correlation $r=0.9$. Its optimal Gaussian product has two independent factors with variance $1-r^2$. Plot 90% probability contours and the standard deviation of two contrasts.
+
+```{r projection, fig.width=8,fig.height=3.7}
+library(BayesComp)
+rho <- .9
+target <- matrix(c(1,rho,rho,1),2)
+product_cov <- diag(1-rho^2,2)
+circle <- cbind(cos(seq(0,2*pi,length.out=301)),sin(seq(0,2*pi,length.out=301)))
+contour90 <- function(S) sqrt(qchisq(.90,2))*circle %*% chol(S)
+par(mfrow=c(1,2),mar=c(4,4,1,1))
+plot(contour90(target),type="l",asp=1,xlab="First coordinate",ylab="Second coordinate",lwd=2)
+lines(contour90(product_cov),col="steelblue",lty=2,lwd=2)
+legend("topleft",c("Posterior","Product"),lty=1:2,col=c("black","steelblue"),bty="n")
+contrasts <- rbind(Sum=c(1,1),Difference=c(1,-1))
+contrast_sd <- function(S) sqrt(diag(contrasts %*% S %*% t(contrasts)))
+barplot(rbind(Posterior=contrast_sd(target),Product=contrast_sd(product_cov)),
+        beside=TRUE,col=c("grey40","steelblue"), legend.text=TRUE,
+        args.legend=list(bty="n"),ylab="Posterior standard deviation")
+```
+
+The product underestimates uncertainty for the sum and overestimates it for the difference. The same marginal variance error has different consequences in the two directions.
+
+## Reproduce a mixture sweep and test two starting values
+
+For the three points in the slides, enter the two initial centers and compute the right-component responsibilities. The prior supplies one unit of precision. All three observations contribute to both centers.
+
+```{r soft-count}
+observations <- c(-1,0,1)
+right <- plogis(2*observations)
+data.frame(x=observations,right=right,left=1-right)
+c(precision=1+sum(right),mean=sum(observations*right)/(1+sum(right)))
+```
+
+Now use the five-component experiment in the notes. Generate 500 observations from the stated unequal weights and within-component covariance $0.5I$. Fit the working model with equal weights, unit observation covariance and $N(0,10I)$ mean priors. At each sweep, update all responsibilities, then all component means and variances.
+
+```{r mixture-training}
+set.seed(5011301)
+centres <- rbind(c(-2,-2),c(-2,2),c(2,-2),c(2,2),c(0,0))
+generating_weights <- c(1/6,1/6,1/6,1/4,1/4)
+draw_mixture <- function(n) {
+  component <- sample.int(5,n,replace=TRUE,prob=generating_weights)
+  centres[component,]+matrix(rnorm(2*n,sd=sqrt(.5)),n,2)
+}
+training <- draw_mixture(500)
+random_start <- training[sample(nrow(training),5),]
+set.seed(13103)
+heldout <- draw_mixture(2000)
+
+fit_mixture <- function(x,m,test,max_sweeps=2000L) {
+  n <- nrow(x)
+  d <- ncol(x)
+  K <- nrow(m)
+  prior_var <- 10
+  s <- rep(1,K)
+  resp <- matrix(1/K,n,K)
+  squared_dist <- function(z) vapply(seq_len(K),function(k)
+    rowSums(sweep(z,2,m[k,])^2),numeric(nrow(z)))
+  objective <- function() {
+    expected_ss <- sweep(squared_dist(x),2,d*s,"+")
+    log_lik <- -n*d*log(2*pi)/2-sum(resp*expected_ss)/2
+    allocation <- -n*log(K)-sum(resp*log(pmax(resp,1e-300)))
+    mean_kl <- sum((rowSums(m^2)+d*s)/prior_var-d+d*log(prior_var/s))/2
+    log_lik+allocation-mean_kl
+  }
+  test_score <- function() {
+    log_comp <- sweep(-squared_dist(test)/2,2,1+s,"/")
+    log_comp <- sweep(log_comp,2,d*log(2*pi*(1+s))/2,"-")
+    peak <- apply(log_comp,1,max)
+    mean(peak+log(rowMeans(exp(log_comp-peak))))
+  }
+  history <- matrix(NA_real_,max_sweeps+1,2,dimnames=list(NULL,c("elbo","test_score")))
+  history[1,] <- c(objective(),test_score())
+  for (i in seq_len(max_sweeps)) {
+    old_m <- m
+    old_resp <- resp
+    log_r <- sweep(x %*% t(m),2,(rowSums(m^2)+d*s)/2,"-")
+    weights <- exp(log_r-apply(log_r,1,max))
+    resp <- weights/rowSums(weights)
+    s <- 1/(1/prior_var+colSums(resp))
+    m <- s*crossprod(resp,x)
+    history[i+1,] <- c(objective(),test_score())
+    gain <- history[i+1,1]-history[i,1]
+    stopifnot(gain >= -1e-8)
+    if (abs(gain)/(1+abs(history[i+1,1]))<1e-9 &&
+        max(abs(m-old_m),abs(resp-old_resp))<1e-6)
+      return(list(centres=m,variance=s,history=history[seq_len(i+1),,drop=FALSE]))
+  }
+  stop("CAVI did not reach the stopping criterion")
+}
+random <- fit_mixture(training,random_start,heldout)
+symmetric <- fit_mixture(training,matrix(0,5,2),heldout)
+```
+
+```{r training-validation,fig.width=8,fig.height=3.6}
+par(mfrow=c(1,2),mar=c(4,4,1,1))
+for (metric in c("elbo","test_score")) {
+  paths <- lapply(list(random,symmetric),function(f) f$history[,metric])
+  plot(seq_along(paths[[1]])-1,paths[[1]],type="o",pch=16,cex=.5,
+       ylim=range(unlist(paths)),xlab="Completed sweeps",
+       ylab=if(metric=="elbo") "Training ELBO" else "Held-out mean log density")
+  lines(seq_along(paths[[2]])-1,paths[[2]],type="o",pch=17,col="tomato",lty=2)
+  legend("bottomright",c("Random start","Symmetric start"),pch=c(16,17),
+         col=c("black","tomato"),bty="n",cex=.75)
+}
+results <- rbind(random=tail(random$history,1),symmetric=tail(symmetric$history,1))
+results
+stopifnot(abs(diff(results[,1])+789.53)<.05,
+          max(abs(results[,2]-c(-3.804,-5.290)))<.002)
+```
+
+The symmetric start stops after two sweeps. Its ELBO is about 790 lower and its held-out score is worse. The held-out calculation averages component densities **before** taking the logarithm. Permuting the component labels therefore preserves both reported summaries.
+
+# 13.2 Gradient-based variational Bayes and structured approximations
+
+## What can a minibatch estimate without bias?
+
+Enumerate the three possible batches of size two from the opening three-point example. Scale the local sufficient statistics by $3/2$. Add the prior precision once. Compare the average estimated update with the full-data update.
+
+```{r minibatch}
+batch <- combn(seq_along(right),2)
+estimates <- apply(batch,2,function(i) {
+  N <- 1.5*sum(right[i])
+  T <- 1.5*sum(right[i]*observations[i])
+  c(count=N,total=T,posterior_mean=T/(1+N))
+})
+cbind(mean_batch=rowMeans(estimates),
+      full=c(sum(right),sum(right*observations),sum(right*observations)/(1+sum(right))))
+```
+
+Only the count and weighted total average to the full-data values. For a conjugate Gaussian factor, update the natural parameters $(T,-(1+N)/2)$ toward their batch estimate, then transform to a mean and variance.
+
+## Why can the two binomial gradients have opposite signs?
+
+For two successes in three trials, let $\beta=m+\varepsilon$, with unit prior and variational variances. At $m=0$, the prior KL slope is zero. The pathwise estimate differentiates the likelihood at the draw. The score estimate multiplies the score by the gain over the log likelihood at zero.
+
+```{r gradients,fig.width=7,fig.height=3.4}
+loglik <- function(b) 2*b-3*log1p(exp(b))
+set.seed(1312)
+noise <- rnorm(40000)
+gradient_pair <- function(b) cbind(pathwise=2-3*plogis(b),score=b*(loglik(b)-loglik(0)))
+one <- gradient_pair(1)
+g <- gradient_pair(noise)
+rbind(one_draw=one,average=colMeans(g),MCSE=apply(g,2,sd)/sqrt(nrow(g)))
+b <- seq(-2,2,length.out=201)
+matplot(b,gradient_pair(b),type="l",lty=1:2,col=c("steelblue","tomato"),lwd=2,
+        xlab="Fixed draw of beta",ylab="Estimate of the ELBO derivative")
+points(c(1,1),one,pch=c(16,17),col=c("steelblue","tomato"))
+abline(h=0,lty=3)
+legend("topleft",c("Pathwise","Score"),lty=1:2,col=c("steelblue","tomato"),bty="n")
+```
+
+At the displayed draw the slopes are $-0.193$ and $+0.140$. Their expectations both equal $0.5$. Compare the two Monte Carlo standard errors before choosing a number of draws.
+
+## Shared encoders and structured factors
+
+For the Gaussian encoder from the notes the separately optimal mean is $x/2$. Restrict the mean to $wx$. At $x=\pm2$, improving the shared weight from 0 to $1/4$ reduces the loss on **both** cases. Then recover the contrast variance from §13.1 by placing the correlated coordinates in the same block.
+
+```{r encoder-block}
+inputs <- c(-2,2)
+weights <- c(0,1/4,1/2)
+outer(inputs, weights, function(x,w) (w*x-x/2)^2)
+S <- diag(3)
+S[1,2] <- S[2,1] <- .9
+J <- solve(S)
+# For a Gaussian reverse-KL projection, invert each retained precision block.
+project_blocks <- function(blocks) {
+  V <- matrix(0,3,3)
+  for (idx in blocks) V[idx,idx] <- solve(J[idx,idx,drop=FALSE])
+  V
+}
+a <- c(1,1,0)
+sapply(list(pair12=list(1:2,3), pair13=list(c(1,3),2)),function(blocks)
+  drop(a %*% project_blocks(blocks) %*% a))
+```
+
+# 13.3 CAVI convergence and posterior accuracy
+
+Recreate the two-block experiment. Start both means at 1 and both factor variances at $1-r^2$. Compare parallel and sequential sweeps. Measure distance **to the best product** using the sum of squared means divided by $2(1-r^2)$. The package also reports reverse KL to the full target.
+
+```{r schedules, fig.width=7,fig.height=3.8}
+distance <- function(d) (d$x^2+d$y^2)/(2*d$variance)
+curves <- list()
+for (r in c(.5,.95)) for (schedule in c("parallel","sequential")) {
+  d <- gaussian_cavi(r,15,c(1,1),schedule)
+  val <- distance(d)
+  curves[[paste(r,schedule)]] <- val/val[1]
+  if (schedule=="parallel") stopifnot(max(abs(val/val[1]-r^(2*d$sweep)))<1e-12)
+}
+matplot(0:15,do.call(cbind,curves),type="l",log="y",lty=c(1,2,1,2),lwd=2,
+        col=rep(c("steelblue","tomato"),each=2),xlab="Sweeps",ylab="Relative distance to product optimum")
+legend("bottomleft",names(curves),col=rep(c("steelblue","tomato"),each=2),lty=c(1,2,1,2),bty="n")
+```
+
+At $r=.95$, ten parallel sweeps leave about 36% of the initial distance. Even at the optimum the fitted marginal variance remains $0.0975$. Increase the sweep limit and check which errors keep changing.
+
+## Does the correct contraction rate give nominal coverage?
+
+Use the lecture's second Gaussian example, with correlation $0.8$ and $n$ observations. Both fits center at the sample mean. Compute the actual repeated-sampling coverage of a nominal 95% interval and the exact KL discrepancy on the shrinking scale.
+
+```{r coverage}
+r <- .8
+v <- 1-r^2
+coverage <- function(fitted,actual) 2*pnorm(qnorm(.975)*sqrt(fitted/actual))-1
+data.frame(target=c("First mean","Difference"),
+           coverage=coverage(c(v,2*v),c(1,2*(1-r))))
+data.frame(n=c(25,100,400), marginal_half_width=qnorm(.975)*sqrt(v/c(25,100,400)),
+           reverse_KL=-log(v)/2)
+```
+
+The interval width halves when $n$ quadruples. Coverage stays near 76% for the first mean and 99% for the difference. The constant reverse KL measures shape error after rescaling.
+
+# 13.4 Applications of variational inference
+
+## Which observations belong to the same palette?
+
+In the ImageCLEF study, each image is represented by a 576-bin color histogram. The fitted mixture uses 30 palettes. Use the **two-dimensional teaching mixture** from §13.1 to inspect the same assignment mechanism with known inputs. Compute the fitted responsibility margin between the best and second-best components. Circle the most ambiguous points and compare their positions with the estimated centers.
+
+```{r palette-ambiguity,fig.width=6,fig.height=4}
+m <- random$centres
+D <- ncol(training)
+log_r <- sweep(training %*% t(m),2,(rowSums(m*m)+D*random$variance)/2,"-")
+w <- exp(log_r-apply(log_r,1,max))
+prob <- w/rowSums(w)
+margin <- apply(prob,1,function(p) -diff(sort(p,decreasing=TRUE)[1:2]))
+uncertain <- head(order(margin),15)
+plot(training,col=hcl.colors(5,"Dark 3")[max.col(prob)],pch=16,cex=.6,asp=1,
+     xlab="Feature 1",ylab="Feature 2")
+points(training[uncertain,,drop=FALSE],pch=1,cex=1.35)
+points(m,pch=4,cex=1.5,lwd=2)
+```
+
+The circles identify similar scores under two fitted components. Color-channel histograms also discard position. A confident palette assignment alone cannot identify an object in the original photograph.
+
+## How does article context change a word probability?
+
+Use the slides' illustrative topic-word probabilities for *gallery*. Average them under two article-specific topic mixes. Try predicting a held-out occurrence by its log probability, and distinguish this calculation from estimating topic prevalence across the archive.
+
+```{r topics}
+mix <- rbind(art_article=c(.75,.25), finance_article=c(.10,.90))
+p_gallery <- drop(mix %*% c(.020,.001))
+data.frame(article=rownames(mix), p_gallery, log_score=log(p_gallery))
+```
+
+## How stable is the digit prediction under dropout?
+
+Reproduce the two selected held-out eights and 100 network draws from the course figure. Each stored row of hidden-unit contributions is the 32-unit activation multiplied by its output weight. A mask either drops a unit or doubles its contribution because the retention probability is $1/2$. Add the output bias and apply the logistic function. The package includes the training and data-generation script in its source tree.
+
+```{r digit-draws,fig.width=8,fig.height=4.2}
+input <- function(name) as.matrix(read.csv(system.file("extdata",name,package="BayesComp",mustWork=TRUE)))
+parts <- input("digit_contributions.csv")
+mask <- input("digit_masks.csv")
+pixels <- input("digit_images.csv")
+logits <- sweep(parts[,1:32] %*% t(mask),1,parts[,33],"+")
+draws <- plogis(logits)
+layout(matrix(1:4,2,byrow=TRUE),widths=c(1,4))
+for (i in 1:2) {
+  par(mar=c(2,1,1,0))
+  img <- matrix(pixels[i,],8,8,byrow=TRUE)
+  image(t(img[8:1,]),axes=FALSE,col=gray.colors(17,start=1,end=0),asp=1)
+  par(mar=c(3,4,1,1))
+  plot(draws[i,],pch=16,cex=.55,col="steelblue",ylim=c(0,1),xlab="Mask draw",ylab="P(eight)")
+  abline(h=.5,lty=2)
+  abline(h=mean(draws[i,]),col="tomato",lwd=2)
+}
+data.frame(mean_probability=rowMeans(draws),votes_for_eight=rowSums(draws>.5))
+stopifnot(all(rowSums(draws>.5)==c(100,56)))
+```
+
+These examples were selected using a separate pilot. The second receives the same predicted label as the first, but the fitted networks often disagree. Use a fresh set of masks to estimate the Monte Carlo variability of each reported mean.
+
+Rendered with R `r getRversion()` and BayesComp `r packageVersion("BayesComp")`.

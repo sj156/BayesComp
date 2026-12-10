@@ -1,0 +1,414 @@
+---
+title: "Section 12 — Laplace Approximation"
+subtitle: "STA5001 R Computational Companion"
+author: "STA5001 Bayesian & Computational Statistics"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: show
+    code_download: true
+    self_contained: true
+    math_method: mathml
+---
+
+# 12.1 Mode and curvature
+
+Follow the positive-rate example from the slides through three calculations. One event in half a unit of exposure updates a Gamma$(1,1/2)$ prior to Gamma$(2,1)$ (shape and rate). Fit a Gaussian to the log density near its peak. Then change variables and refit. Compare both fits on the original rate scale.
+
+```{r gamma-fits, fig.width=8, fig.height=3.6}
+lambda <- seq(0.01, 8, length.out = 500)
+densities <- cbind(Exact = dgamma(lambda, 2, 1),
+                   Rate = dnorm(lambda, 1, 1),
+                   Log = dlnorm(lambda, log(2), sqrt(1/2)))
+par(mfrow=c(1,2), mar=c(4,4,1,1))
+matplot(lambda, densities, type="l", lty=1:3, lwd=2, col=c("black","steelblue","tomato"),
+        xlab="Rate", ylab="Density")
+legend("topright", colnames(densities), lty=1:3, col=c("black","steelblue","tomato"), bty="n")
+shape <- 2:40
+# Divide each approximate mean by the exact mean (shape at unit rate).
+relative <- cbind(Rate=1-1/shape, Log=exp(1/(2*shape)),
+                  Ratio=exp(-1+(shape-.5)*log1p(1/(shape-1))))
+matplot(shape, abs(relative-1), type="l", log="xy", lty=1:3, lwd=2,
+        col=c("steelblue","tomato","black"), xlab="Gamma shape", ylab="Absolute relative mean error")
+legend("topright", colnames(relative), lty=1:3, col=c("steelblue","tomato","black"), bty="n")
+rbind(mean=c(Exact=2, Rate=1, Log=2*exp(1/4)),
+      tail_above_6=c(pgamma(6,2,lower.tail=FALSE),pnorm(6,1,1,lower.tail=FALSE),
+                     plnorm(6,log(2),sqrt(.5),lower.tail=FALSE)))
+```
+
+On the log scale the Jacobian adds $\eta$ to the kernel, giving $2\eta-e^\eta$. Mapping the fitted Gaussian back yields a positive rate with mean $2.568$. For a posterior mean, fit the numerator $\lambda p(\lambda\mid y)$ and denominator separately. Their modes are 2 and 1. The ratio estimate is **2.081**, closer to the exact mean of 2. Which fit gives the more accurate probability above 6?
+
+# 12.2 Applications of Laplace approximation
+
+## Does the exposure odds ratio change at age 35?
+
+The slides compare five age strata, youngest first. Enter counts in the order unexposed controls, unexposed cases, exposed controls, exposed cases. Conditioning on both margins leaves one unknown cell count per stratum. In the code, its conditional mean gives the score, and its variance gives the likelihood curvature. This follows the conditional adaptation of Raftery (1996), Table 3(a), in the notes.
+
+```{r margins-and-curvature}
+counts <- rbind(
+  c(224, 2, 62, 4),
+  c(390, 12, 33, 9),
+  c(330, 33, 26, 4),
+  c(362, 65, 9, 6),
+  c(301, 93, 5, 6)
+)
+strata <- lapply(seq_len(nrow(counts)), function(j) {
+  cells <- counts[j, ]
+  total <- sum(cells)
+  cases <- cells[2] + cells[4]
+  exposed <- cells[3] + cells[4]
+  support <- seq.int(max(0, cases + exposed - total), min(cases, exposed))
+  list(
+    k = support,
+    log_choose = lchoose(exposed, support) + lchoose(total - exposed, cases - support),
+    observed = cells[4],
+    observed_log_choose = lchoose(exposed, cells[4]) +
+      lchoose(total - exposed, cases - cells[4])
+  )
+})
+
+log_likelihood_terms <- function(omega, stratum) {
+  log_weights <- stratum$log_choose + stratum$k * omega
+  shift <- max(log_weights)
+  weights <- exp(log_weights - shift)
+  normalizer <- sum(weights)
+  weights <- weights / normalizer
+  average <- sum(stratum$k * weights)
+  c(
+    log_likelihood = stratum$observed_log_choose + stratum$observed * omega -
+      shift - log(normalizer),
+    score = stratum$observed - average,
+    information = sum((stratum$k - average)^2 * weights)
+  )
+}
+
+log_joint <- function(theta, design, prior_sd) {
+  eta <- drop(design %*% theta)
+  terms <- vapply(seq_along(strata), function(j) {
+    log_likelihood_terms(eta[j], strata[[j]])
+  }, numeric(3))
+  list(
+    value = sum(terms[1, ]) + sum(dnorm(theta, sd = prior_sd, log = TRUE)),
+    score = drop(crossprod(design, terms[2, ])) - theta / prior_sd^2,
+    information = crossprod(design, terms[3, ] * design) +
+      diag(1 / prior_sd^2, nrow = length(theta))
+  )
+}
+```
+
+The common-odds model has one log odds ratio with prior $N(0,1.5^2)$. The age-change model adds an independent $\delta\sim N(0,1)$ to the log odds ratio for the last three strata. For each model, retain all likelihood and prior constants. Fit the mode by Newton updates and add the log Gaussian volume. As a check, integrate the original joint density in coordinates centered at that mode.
+
+```{r conditionally-integrated-evidence}
+compute_evidence <- function(prior_sd, abs_tol, rel_tol) {
+  dimension <- length(prior_sd)
+  design <- matrix(1, nrow = length(strata), ncol = 1)
+  if (dimension == 2L) {
+    design <- cbind(design, c(0, 0, 1, 1, 1))
+  }
+  evaluate <- function(theta) log_joint(theta, design, prior_sd)
+  theta <- rep(0, dimension)
+  for (iteration in seq_len(50L)) {
+    fit <- evaluate(theta)
+    if (max(abs(fit$score)) < 1e-8) {
+      break
+    }
+    step <- drop(solve(fit$information, fit$score))
+    scale <- 1
+    while (evaluate(theta + scale * step)$value < fit$value - 1e-12) {
+      scale <- scale / 2
+      stopifnot(scale > 1e-8)
+    }
+    theta <- theta + scale * step
+  }
+  fit <- evaluate(theta)
+  stopifnot(max(abs(fit$score)) < 1e-8)
+  log_volume <- dimension * log(2 * pi) / 2 -
+    sum(log(diag(chol(fit$information))))
+
+  # Adaptive quadrature on R, centered and scaled at the mode.
+  # The quadrature evaluates the original log joint, not a quadratic.
+  root <- t(backsolve(chol(fit$information), diag(dimension), transpose = TRUE))
+  log_jacobian <- sum(log(diag(root)))
+  scaled_integrand <- function(z) exp(evaluate(theta + drop(root %*% z))$value - fit$value)
+  integral <- function(f) integrate(
+    Vectorize(f), -Inf, Inf, abs.tol = abs_tol, rel.tol = rel_tol, subdivisions = 200
+  )$value
+  mass <- if (dimension == 1L) {
+    integral(scaled_integrand)
+  } else {
+    integral(function(z1) integral(function(z2) scaled_integrand(c(z1, z2))))
+  }
+
+  c(
+    log_peak = fit$value,
+    log_volume = log_volume,
+    log_laplace = fit$value + log_volume,
+    log_quadrature = fit$value + log_jacobian + log(mass),
+    beta_mode = theta[1],
+    delta_mode = if (dimension == 2L) theta[2] else NA_real_
+  )
+}
+fit0 <- compute_evidence(1.5, 1e-8, 1e-6)
+scales <- c(.5, 1, 2)
+fit1 <- t(vapply(scales, function(s) compute_evidence(c(1.5, s), 1e-8, 1e-6), numeric(6)))
+cols <- c("log_laplace", "log_quadrature")
+bf <- exp(sweep(fit1[,cols], 2, fit0[cols], "-"))
+data.frame(prior_sd=scales, laplace=bf[,1], quadrature=bf[,2])
+stopifnot(abs(bf[2,2] - 1.96)<.02, abs(bf[2,1] - 1.95)<.02)
+```
+
+At unit prior SD, combine the Bayes factor with equal prior odds. The posterior probability for an age change is **about 0.66**. Compare the discrepancy between the integration methods with the change across the three prior scales.
+
+## How much patient heterogeneity remains after accounting for baseline?
+
+The 59 patients in the progabide trial have an eight-week baseline and four two-week follow-ups. Load the patient-level totals from the package. The reported rate ratio compares treatment and placebo at the same baseline and latent patient effect.
+
+```{r seizure-counts}
+patients <- read.csv(system.file("extdata","epilepsy_patients.csv",package="BayesComp",mustWork=TRUE))
+aggregate(cbind(baseline,followup) ~ arm, patients, sum)
+table(patients$arm)
+groups <- lapply(split(patients,patients$arm), function(a)
+  list(y=a$followup, log_baseline=log(a$baseline)))
+```
+
+Use $\log\mu_i=\log b_i+\alpha_{g_i}+u_i$, with $u_i\sim N(0,e^{2s})$, $\alpha_g\sim N(0,4)$ and $s\sim N(-1,1)$. Conditional on $s$, maximize each patient's log kernel at fixed group intercept. Profile those modes while solving for the intercept. The Schur complement below gives both its marginal variance and the determinant correction.
+
+```{r conditional-laplace}
+patient_modes <- function(alpha, group, precision) {
+  offset <- outer(group$log_baseline, alpha, "+")
+  y <- matrix(group$y, nrow = length(group$y), ncol = length(alpha))
+  u <- pmax(log(y) - offset, 0)
+  for (iteration in seq_len(80L)) {
+    mu <- exp(offset + u)
+    step <- (mu + precision * u - y) / (mu + precision)
+    u <- u - step
+    if (max(abs(step)) < 1e-12) {
+      return(list(u = u, mu = exp(offset + u)))
+    }
+  }
+  stop("Patient mode iteration did not converge.")
+}
+
+# Maximize the joint latent kernel by profiling the patient modes within
+# each arm. A Schur complement gives the determinant and marginal variance.
+laplace_group <- function(s, group) {
+  precision <- exp(-2 * s)
+  score <- function(alpha) {
+    at_mode <- patient_modes(alpha, group, precision)
+    sum(group$y - at_mode$mu) - alpha / 4
+  }
+  alpha <- uniroot(score, c(-8, 8), tol = 1e-12)$root
+  at_mode <- patient_modes(alpha, group, precision)
+  mu <- drop(at_mode$mu)
+  u <- drop(at_mode$u)
+  curvature <- precision + mu
+  schur <- 1 / 4 + sum(mu * precision / curvature)
+  log_kernel <- sum(group$y * (alpha + u) - mu - precision * u^2 / 2 - s) -
+    alpha^2 / 8
+  log_det <- sum(log(curvature)) + log(schur)
+  dimension <- length(group$y) + 1L
+  list(alpha = alpha, sd = sqrt(1 / schur),
+       log_integral = log_kernel + dimension * log(2 * pi) / 2 - log_det / 2)
+}
+```
+
+For an independent check, integrate each patient's likelihood against the Gaussian prior by adaptive Gauss–Hermite quadrature. At fixed $s$, the two treatment groups factorize. Combining the group-intercept distributions gives the conditional density of their difference. The following functions implement this calculation.
+
+```{r epilepsy-reference-functions, class.source='fold-hide'}
+trap_weights <- function(x) {
+  steps <- diff(x)
+  (c(0, steps) + c(steps, 0)) / 2
+}
+
+log_sum_exp <- function(x) {
+  shift <- max(x)
+  shift + log(sum(exp(x - shift)))
+}
+
+normalize_grid <- function(log_density, grid) {
+  log_mass <- log_density + log(trap_weights(grid))
+  log_integral <- log_sum_exp(log_mass)
+  list(weight = exp(log_mass - log_integral),
+       density = exp(log_density - log_integral), log_integral = log_integral)
+}
+
+cumulative_grid <- function(density, grid) {
+  cdf <- c(0, cumsum(diff(grid) * (head(density, -1) + tail(density, -1)) / 2))
+  cdf / tail(cdf, 1)
+}
+
+normal_rule <- function(order) {
+  index <- seq_len(order - 1L)
+  jacobi <- matrix(0, order, order)
+  jacobi[cbind(index, index + 1L)] <- sqrt(index)
+  jacobi[cbind(index + 1L, index)] <- sqrt(index)
+  rule <- eigen(jacobi, symmetric = TRUE)
+  list(nodes = rule$values, log_weights = log(rule$vectors[1, ]^2))
+}
+
+# Reference integral: integrate each patient effect numerically. Center and
+# scale each Gauss–Hermite rule for efficiency, evaluating the full integrand
+# at its nodes. Afterwards integrate the remaining group intercept on a grid.
+quadrature_group <- function(s, group, laplace, rule, step, radius) {
+  precision <- exp(-2 * s)
+  half_width <- max(0.7, radius * laplace$sd)
+  n_half <- ceiling(half_width / step)
+  alpha <- laplace$alpha + (-n_half:n_half) * step
+  at_mode <- patient_modes(alpha, group, precision)
+  mu <- at_mode$mu
+  u <- at_mode$u
+  curvature <- mu + precision
+  y <- matrix(group$y, nrow = length(group$y), ncol = length(alpha))
+  h_mode <- y * sweep(u, 2, alpha, "+") - mu - precision * u^2 / 2
+  correction <- matrix(0, nrow(mu), ncol(mu))
+  for (k in seq_along(rule$nodes)) {
+    z <- rule$nodes[k]
+    d <- z / sqrt(curvature)
+    # Subtract h(mode) and undo the standard normal weight of the rule.
+    change <- mu * (d - expm1(d)) - precision * d^2 / 2
+    correction <- correction + exp(rule$log_weights[k] + change + z^2 / 2)
+  }
+  log_patient_integrals <- h_mode + 0.5 * log(2 * pi / curvature) + log(correction)
+  log_alpha_density <- colSums(log_patient_integrals) - length(group$y) * s - alpha^2 / 8
+  normalized <- normalize_grid(log_alpha_density, alpha)
+  endpoint_density_ratio <- max(head(normalized$density, 1), tail(normalized$density, 1)) /
+    max(normalized$density)
+  list(alpha = alpha, weight = normalized$weight, density = normalized$density,
+       log_integral = normalized$log_integral, endpoint_density_ratio = endpoint_density_ratio)
+}
+
+# Density of the same difference, from its one-dimensional convolution.
+contrast_density <- function(q, placebo, treatment) {
+  treatment_density <- approxfun(treatment$alpha, treatment$density,
+                                 yleft = 0, yright = 0)
+  vapply(q, function(threshold) {
+    sum(placebo$weight * treatment_density(placebo$alpha + threshold))
+  }, numeric(1))
+}
+
+```
+
+Integrate over $s$ on an equally spaced grid. Compute the conditional treatment contrast at each point. Mix the conditional Gaussian densities with their posterior grid masses, including the Gaussian volume from each fit.
+
+```{r patient-mixture, fig.width=8, fig.height=3.5}
+s_grid <- seq(-4, .8, by=.02)
+components <- t(vapply(s_grid, function(s) {
+  arms <- lapply(groups, laplace_group, s=s)
+  c(log_mass=dnorm(s,-1,1,log=TRUE)+sum(vapply(arms, "[[", 0, "log_integral")),
+    contrast=arms$progabide$alpha-arms$placebo$alpha,
+    sd=sqrt(arms$progabide$sd^2+arms$placebo$sd^2))
+}, numeric(3)))
+w <- exp(components[,1]-max(components[,1]))
+w[c(1,length(w))] <- w[c(1,length(w))]/2
+w <- w/sum(w)
+means <- components[,2]
+sds <- components[,3]
+Fdelta <- function(d) sum(w*pnorm(d,means,sds))
+quantiles <- vapply(c(.025,.975),function(q) uniroot(function(d) Fdelta(d)-q,c(-2,2))$root,0)
+delta <- seq(-1.2,.55,length.out=300)
+# A coarser outer grid suffices for this independent benchmark.
+reference_grid <- seq(-4,.8,by=.05)
+rule <- normal_rule(24L)
+reference <- lapply(reference_grid,function(s) {
+  fitted <- lapply(groups,laplace_group,s=s)
+  arms <- Map(function(group,local) quadrature_group(s,group,local,rule,step=.015,radius=9),
+              groups,fitted)
+  list(log_mass=dnorm(s,-1,1,log=TRUE)+sum(vapply(arms,"[[",0,"log_integral")),
+       mean=sum(arms$progabide$alpha*arms$progabide$weight)-
+            sum(arms$placebo$alpha*arms$placebo$weight),
+       density=contrast_density(delta,arms$placebo,arms$progabide))
+})
+ref_grid <- normalize_grid(vapply(reference,"[[",0,"log_mass"),reference_grid)
+ref_delta <- drop(vapply(reference,"[[",numeric(length(delta)),"density") %*% ref_grid$weight)
+ref_mean <- sum(ref_grid$weight*vapply(reference,"[[",0,"mean"))
+stopifnot(abs(ref_mean+.335)<.002)
+par(mfrow=c(1,2),mar=c(4,4,1,1))
+# Change from a density on log(SD) to a density on SD.
+plot(exp(s_grid),w/(diff(s_grid)[1]*exp(s_grid)),type="l",lwd=2,
+     xlim=c(.2,.95),xlab="Between-patient log-rate SD",ylab="Posterior density")
+lines(exp(reference_grid),ref_grid$density/exp(reference_grid),col="steelblue",lty=2,lwd=2)
+legend("topright",c("Laplace","Quadrature"),lty=1:2,col=c("black","steelblue"),bty="n",cex=.75)
+plot(delta,vapply(delta,function(d) sum(w*dnorm(d,means,sds)),0),type="l",lwd=2,
+     xlab="Treatment log rate ratio",ylab="Posterior density")
+lines(delta,ref_delta,col="steelblue",lty=2,lwd=2)
+abline(v=c(0,quantiles),lty=c(1,2,2),col="steelblue")
+c(laplace_mean=sum(w*means),quadrature_mean=ref_mean,lower_ratio=exp(quantiles[1]),upper_ratio=exp(quantiles[2]),
+  prob_lower_rate=Fdelta(0))
+stopifnot(abs(sum(w*means)+.331)<.002,max(abs(quantiles-c(-.638,-.027)))<.003)
+```
+
+The 95% interval for the treatment rate ratio is about **0.53 to 0.97**. The lecture notes' factorized quadrature gives a mean log ratio of $-0.335$ and a 95% interval of $[-0.645,-0.031]$. The overlaid densities reproduce the comparison on the final lecture slide. Halve the grid spacing to distinguish integration-grid sensitivity from the conditional Gaussian approximation.
+
+
+# Extension from Section 7 — Project STAR and grouped scores
+
+For a pupil entering a new kindergarten classroom, how does the probability of scoring above 525 in mathematics differ between small and regular classes? Analyze the same 474 pupils in 28 classrooms across eight schools twice. First retain the recorded scores. Then retain only three achievement categories. Use the same priors, variance assumptions, and predictive target in both analyses. Distinguish the effect of grouping scores from the numerical error of conditional Laplace integration.
+
+## Matched classroom data
+
+The data come from the [archived Project STAR student file](https://dataverse.harvard.edu/api/access/datafile/666716), using the subset in the Section 7 Gibbs investigation. Each row is one classroom. For the transformed score $z=(\mathrm{score}-500)/50$, the columns **mean** and **within_ss** give the class mean and the sum of squared deviations from that mean. The last three columns count scores at or below 475, above 475 through 525, and above 525. These cutpoints were chosen for this exercise. The indicator **small** is one for a small class and zero for a regular class.
+
+```{r classroom-data}
+star <- read.csv(text = '
+school,class,small,n,mean,within_ss,low,middle,high
+A,1,0,20,-0.366,10.12008,8,10,2
+A,2,1,13,-0.235384615384615,9.51852307692308,5,5,3
+A,3,1,17,-0.295294117647059,14.9380235294118,7,6,4
+B,1,1,16,0.0225,6.8991,3,9,4
+B,2,0,19,0.288421052631579,9.03945263157895,1,12,6
+B,3,1,16,0.71875,8.894775,1,5,10
+B,4,0,21,0.289523809523809,14.8604952380952,4,8,9
+C,1,1,13,-0.509230769230769,5.70769230769231,7,6,0
+C,2,0,24,-0.525833333333333,11.8731833333333,11,12,1
+C,3,1,17,-0.394117647058824,7.91101176470588,9,4,4
+D,1,0,22,-0.0227272727272728,15.6482363636364,6,9,7
+D,2,1,13,1.00307692307692,15.1950769230769,3,0,10
+D,3,0,20,-0.0809999999999999,20.04598,6,9,5
+D,4,1,11,0.405454545454545,7.99127272727273,2,4,5
+E,1,0,19,0.0210526315789473,9.79717894736842,5,10,4
+E,2,1,12,-0.345,10.2673,6,5,1
+E,3,1,12,-0.145,3.3337,3,9,0
+F,1,1,13,-0.941538461538461,4.18036923076923,9,4,0
+F,2,0,21,-0.840952380952381,12.124380952381,15,5,1
+F,3,1,14,-0.207142857142857,9.99408571428572,5,7,2
+G,1,0,21,0.02,14.3744,7,7,7
+G,2,1,13,-0.436923076923077,7.05507692307692,7,4,2
+G,3,1,15,-0.522666666666667,14.9526933333333,8,4,3
+H,1,1,17,0.663529411764706,16.9849882352941,1,7,9
+H,2,0,23,-0.400869565217391,17.4099826086957,9,9,5
+H,3,0,20,-0.288,8.59872,8,10,2
+H,4,1,15,-0.196,7.66416,3,9,3
+H,5,1,17,0.169411764705882,11.3656941176471,5,7,5')
+nclass <- nrow(star)
+nschool <- length(unique(star$school))
+counts <- as.matrix(star[c("low", "middle", "high")])
+stopifnot(nclass == 28, nschool == 8, sum(star$n) == 474,
+          all(rowSums(counts) == star$n))
+school <- model.matrix(~ 0 + factor(school), star)
+A <- cbind(intercept = 1, small = star$small, school, diag(nclass))
+```
+
+## Model and target
+
+For class $j$ in school $k$, let $m_{jk}=\alpha+\beta T_{jk}+b_k+c_{jk}$, where $T_{jk}$ indicates a small class. Conditional pupil scores are independent $N(m_{jk},1)$. Use independent $N(0,1)$ priors for $\alpha,\beta$, independent $N(0,0.09)$ classroom effects, and conditionally independent $b_k\mid v\sim N(0,v)$. The prior for $v>0$ has density proportional to $v^{-4}\exp(-0.5/v)$. Keep these choices fixed throughout.
+
+Average equally over the eight observed schools. For a **new** class of type $t$ in school $k$, let $g_k(t)$ be the probability of a score above 525 given $\alpha,\beta,b_k$, integrating over the new classroom and pupil. The target is the posterior distribution of $\Delta=\frac18\sum_k[g_k(1)-g_k(0)]$.
+
+## Investigation
+
+1. **Recover the recorded-score reference.** Write $w=(\alpha,\beta,b_1,\ldots,b_8,c_1,\ldots,c_{28})$ and let $Q(v)$ be its diagonal prior precision. Use the decomposition of the residual sum of squares into the within-class sum and $n_{jk}(\bar z_{jk}-m_{jk})^2$ to derive the conditional Gaussian law at fixed $v$. Check that its precision is $Q(v)+A^\top\mathrm{diag}(n_{jk})A$. Integrate out $w$ by completing the square and normalize the marginal for $s=\log v$ on a grid. Identify both the Gaussian prior normalizer and the Jacobian of the transformation.
+
+2. **Fit the grouped scores.** Use boundaries $\gamma=(-\infty,-0.5,0.5,\infty)$ and probabilities $p_r(m)=\Phi(\gamma_r-m)-\Phi(\gamma_{r-1}-m)$. Derive the class log likelihood and its first two derivatives. For school A, class 1, evaluate the middle-category probability and total likelihood curvature at $m=0.35$ (the probability is about 0.362). At each grid point find the mode $\hat w_v$ and negative Hessian $H_v$ of $\ell_v(w)=\log p(y,w\mid v)$. Reuse the epilepsy calculation from Section 12.2. The log weight on an equally spaced grid in $s$ is $\log p(v)+s+\ell_v(\hat w_v)-\tfrac12\log|H_v|$ up to a common constant. Start with $-8\le s\le6$ and spacing 0.02. Extend and refine the grid and report the largest change in the posterior mean of $\Delta$. Explain which error this check measures.
+
+3. **Predict for new classrooms.** Derive $g_k(t)=\Phi\{(\alpha+b_k+\beta t-0.5)/\sqrt{1.09}\}$ and account for both terms in $1.09$. At fixed $v$, project the conditional Gaussian law onto $\alpha+b_k+\beta t$. If the projection has mean $m$ and variance $u$, show that averaging $g_k(t)$ gives $\Phi\{(m-0.5)/\sqrt{1.09+u}\}$. Obtain the posterior mean of $\Delta$ by averaging the within-school contrasts over schools and grid weights. For a central 95% interval, draw a grid value and one joint conditional coefficient vector per replicate. Use that vector for both class types and all schools. Report the seed and assess simulation error in the interval endpoints.
+
+4. **Separate the two discrepancies.** Make a table with rows for recorded scores (exact conditional Gaussian), grouped scores (conditional Laplace), and grouped scores (independent reference). For the last row, use the supplied direct-quadrature mean of **0.0426** and joint Gibbs central interval of **[-0.048, 0.130]**, or reproduce them below. Label the method for each quantity. Compare the two grouped means to assess approximation error. Then compare the recorded-score mean with the grouped reference to assess coarsening. Report both differences in percentage points. What do the intervals allow you to conclude about the sign of the class-size effect in these schools?
+
+## Extensions
+
+- **Middle achievement.** Repeat the predictive calculation for a score above 475 through 525 using a difference of two Gaussian probabilities. Does the direction of the high-category contrast determine the sign of this contrast?
+- **Independent numerical check.** Reproduce the grouped reference by factorized quadrature or Gibbs sampling. For quadrature, fix $(\alpha,\beta,v,b_k)$ and integrate the classroom effects separately, then integrate each school effect before multiplying across schools and integrating over $(\alpha,\beta,v)$. Refine the rules at each level. For Gibbs, draw latent pupil scores from their category-truncated Gaussian laws, draw $w$ jointly, and update $v$ from its inverse-gamma full conditional. Use multiple chains and estimate the Monte Carlo standard error for the posterior mean of $\Delta$. Alongside the predictive contrast, compare the posterior means of $\beta$ and $v$ and the probability $P(v>0.5\mid y)$.
+
+Rendered with R `r getRversion()` and BayesComp `r packageVersion("BayesComp")`.

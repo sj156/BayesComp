@@ -25,10 +25,9 @@ notes_figure <- function(file) {
 Work through the examples in order. Section numbers follow the STA5001
 lecture notes, which develop the models and algorithms used here. Open
 `section-02.Rmd` in RStudio and choose **Knit** to reproduce the outputs.
-Install BayesComp with `remotes::install_github("sj156/BayesComp", subdir = "BayesComp")`
-to use the lecture-note figures included in this section.
+From the repository root, run `R CMD INSTALL BayesComp` in a terminal to install the matching package and figures.
 
-# Section 2.1 — Binary inference and credible-set calibration
+# Section 2.1 — Bernoulli and Binomial Models with a Beta Prior
 
 **Concept.** Beta conjugacy converts successes and failures into updated shape
 parameters. A posterior density supports several point summaries
@@ -62,6 +61,43 @@ stopifnot(abs(diff(pbeta(s21_hpd,s21_an,s21_bn))-.95)<1e-10)
 notes_figure("section2-beta-update.png")
 ```
 
+## How uncertain is the next batch?
+
+For 50 future tests, each trial in the batch shares the same unknown pass probability.
+Compare the beta-binomial prediction with a binomial prediction fixing that probability at 0.30.
+
+```{r s21-batch-prediction, fig.cap="Both forecasts have mean 15. Integrating over the shared pass probability spreads mass into the tails."}
+future_n <- 50
+k <- 0:future_n
+mass <- exp(lchoose(future_n,k) + lbeta(9+k,21+future_n-k) - lbeta(9,21))
+fixed_mass <- dbinom(k, future_n, .30)
+matplot(k, cbind(mass,fixed_mass), type="l", lwd=2, lty=1:2,
+        col=c("#0072B2","#D55E00"), xlab="Passes in 50 future trials", ylab="Probability")
+legend("topright", c("Posterior predictive","Fixed at 0.30"),
+       col=c("#0072B2","#D55E00"), lty=1:2, lwd=2, bty="n")
+rbind(predictive=c(mean=sum(k*mass), variance=sum((k-15)^2*mass)),
+      fixed=c(mean=sum(k*fixed_mass), variance=sum((k-15)^2*fixed_mass)))
+stopifnot(abs(sum(mass)-1)<1e-12, abs(sum((k-15)^2*mass)-27.09677)<1e-4)
+```
+
+## Can a single observation increase posterior variance?
+
+Start from Beta(1,9). The prior predictive probabilities of failure and success
+are 0.9 and 0.1. Calculate the posterior variance on each branch and average
+over those two outcomes.
+
+```{r s21-variance-branches, fig.cap="A rare success increases variance. The dashed line marks the prior variance."}
+beta_variance <- function(a,b) a*b/((a+b)^2*(a+b+1))
+branch <- beta_variance(c(1,2), c(10,9))
+prior_variance <- beta_variance(1,9)
+average <- sum(branch*c(.9,.1))
+barplot(c(branch,average), names.arg=c("Failure","Success","Before observing"),
+        ylab="Posterior variance", col=c("grey70","#D55E00","#0072B2"))
+abline(h=prior_variance,lty=2)
+stopifnot(branch[1]<prior_variance, branch[2]>prior_variance,
+          abs(average-.007438)<1e-6)
+```
+
 ## Credible-set calibration
 
 **Concept.** Coverage at a fixed true rate averages over repeated
@@ -93,7 +129,7 @@ Posterior probability and fixed-parameter coverage answer different
 questions. **Extension:** repeat this calculation under `Beta(2,8)` and
 verify the average using that prior, rather than a uniform average.
 
-# Section 2.2 — Incident rates, exposure, and prediction
+# Section 2.2 — Poisson Rates with a Gamma Prior
 
 **Concept.** Counts update the Gamma shape and total exposure updates the rate.
 A future count mixes Poisson probabilities over the updated Gamma law.
@@ -123,6 +159,24 @@ stopifnot(s22_an==18,s22_bn==10,
  abs(dnbinom(0,size=s22_an,prob=s22_prob)-(10/11)^18)<1e-12)
 ```
 
+## Six incidents under two exposure histories
+
+With the same Gamma(2,2) prior, compare observing six incidents over two
+exposure units and over eight units. Each study updates the shape to eight.
+
+```{r s22-exposure, fig.cap="Equal counts and different exposures yield different rate posteriors."}
+rate_grid <- seq(0,5,length.out=401)
+exposures <- c(2,8)
+curves <- sapply(exposures, function(e) dgamma(rate_grid,8,rate=2+e))
+matplot(rate_grid, curves, type="l", lwd=2, lty=1:2, col=c("#0072B2","#D55E00"),
+        xlab="Incidents per exposure unit", ylab="Posterior density")
+legend("topright",paste("Exposure",exposures),col=c("#0072B2","#D55E00"),
+       lty=1:2,lwd=2,bty="n")
+cbind(exposure=exposures, posterior_mean=8/(2+exposures))
+```
+
+## Prediction under the eight-day model
+
 The lecture figure uses ten future days to make the additional variance
 visible. Compute both predictive variances at the same expected count.
 
@@ -143,7 +197,7 @@ variation. **Extension:** convert all exposures to hours. The hourly rate
 is the daily rate divided by 24; multiply the Gamma rate hyperparameters
 by 24 and verify unchanged prediction for one physical day.
 
-# Section 2.3 — Additive information in a natural conjugate family
+# Section 2.3 — One-Parameter Exponential Families
 
 **Concept.** In a natural conjugate update, the sample adds sufficient
 statistics and sample size to the prior information coordinates.

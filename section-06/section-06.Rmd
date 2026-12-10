@@ -448,6 +448,31 @@ A proposal designed for one integral may be unsuitable for other
 summaries. The calculation above uses the known Normal normalization.
 A posterior kernel usually needs the ratio of averages below.
 
+## Tilting the proposal for 65 British coal-mine disasters
+
+In 1852–1871, the 20 annual counts below sum to 65 (Jarrett, 1979). Under a constant Poisson rate and a Gamma(1,1) shape–rate prior, the posterior is Gamma(66,21). Estimate the chance that the underlying annual rate exceeds five. Compare a proposal centered on the threshold with direct posterior simulation.
+
+```{r coal-rate-tail, fig.cap="The tilted Gamma proposal places many more draws in the event region. Both curves are normalized densities."}
+annual <- c(5,4,1,0,4,3,4,0,6,3,3,4,0,2,6,3,3,5,4,5)
+a <- 1+sum(annual); b <- 1+length(annual); proposed_rate <- a/5
+N <- 2000L; set.seed(6302)
+draw <- rgamma(N,a,rate=proposed_rate)
+log_w <- dgamma(draw,a,rate=b,log=TRUE)-dgamma(draw,a,rate=proposed_rate,log=TRUE)
+contribution <- (draw>5)*exp(log_w)
+exact <- pgamma(5,a,rate=b,lower.tail=FALSE)
+se <- sd(contribution)/sqrt(N)
+print(c(exact=exact, estimate=mean(contribution), mcse=se,
+        direct_zero_hits=exp(N*log1p(-exact))))
+stopifnot(abs(mean(contribution)-exact)<5*se)
+v <- seq(1.5,8,length.out=401)
+matplot(v,cbind(dgamma(v,a,rate=b),dgamma(v,a,rate=proposed_rate)),type="l",
+        col=c("#266380","#A64C28"),lwd=2,xlab="Disasters per year",ylab="Density")
+abline(v=5,lty=3); legend("topright",c("Posterior","Proposal"),lty=1:2,
+       col=c("#266380","#A64C28"),bty="n")
+```
+
+This target concerns the latent rate. The probability of at least six recorded disasters next year also includes new Poisson sampling variation and equals `r signif(pnbinom(5,a,prob=b/(b+1),lower.tail=FALSE),3)`.
+
 ## Self-normalized weights for transmission prediction
 
 **Concept.** Posterior weights can be computed up to a common constant.

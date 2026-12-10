@@ -1,0 +1,187 @@
+---
+title: "Section 10 — Hamiltonian Monte Carlo"
+subtitle: "STA5001 R Computational Companion"
+author: "STA5001 Bayesian & Computational Statistics"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: show
+    code_download: true
+    self_contained: true
+    math_method: mathml
+---
+
+Trace the ridge proposal in the slides, reverse it, and use a tree of leapfrog steps to estimate a probability for the 32 cars in the notes. The final investigation works through the prediction and force calculations from the three applications.
+
+```{r setup}
+library(BayesComp)
+set.seed(500110)
+knitr::opts_chunk$set(fig.width=7, fig.height=3.8, dpi=120)
+blue <- "#1f6681"; orange <- "#b55b36"
+```
+
+# 10.1 Constructing a Hamiltonian Monte Carlo update
+
+The correlation-$0.99$ bivariate standard normal target has variances $1.99$ and $0.01$ on its orthogonal principal axes $(u,v)$. Start at the origin with momentum $(1,1)$ and unit mass. Which component changes direction first?
+
+```{r ridge}
+variances <- c(u=1.99,v=.01)
+energy <- function(q,p,v) sum(q^2/v+p^2)/2
+trajectory <- function(q,p,v,eps,L) {
+  out <- matrix(c(q,p),nrow=L+1,ncol=2*length(q),byrow=TRUE)
+  for (i in seq_len(L)) {
+    p <- p-eps*q/v/2
+    q <- q+eps*p
+    p <- p-eps*q/v/2
+    out[i+1,] <- c(q,p)
+  }
+  out
+}
+path <- trajectory(c(0,0),c(1,1),variances,.05,12)
+colnames(path) <- c("u","v","pu","pv")
+end <- path[nrow(path),]
+delta <- energy(end[1:2],end[3:4],variances)-1
+print(signif(c(end,delta_H=delta,accept=min(1,exp(-delta))),5))
+stopifnot(abs(exp(-delta)-.9984) < .0001)
+xx <- seq(-.9,1,length.out=100)
+yy <- seq(-.28,.28,length.out=100)
+contour(xx,yy,outer(xx^2/1.99,yy^2/.01,"+")/2,
+        levels=c(.2,.5,1,2,3),col="grey72",
+        xlab="Long axis u",ylab="Narrow axis v",main="Twelve leapfrog steps")
+lines(path[,1:2],type="o",pch=19,col=blue,lwd=2)
+points(end[1],end[2],pch=21,bg=orange,cex=1.4)
+```
+
+The narrow-direction force is $-v/0.01$. At $v=0.05$ it is already $-5$. The long coordinate advances while the narrow coordinate turns back. The acceptance probability tests the **whole** trajectory.
+
+# 10.2 Geometry and invariance
+
+**Reverse a numerical trajectory.** Flip the endpoint momentum and apply the same positive steps. Flip once more to restore the original phase-space state. The reversibility check concerns the discrete integrator itself. Each half kick and drift is a shear with determinant one.
+
+```{r reversibility}
+back <- trajectory(end[1:2],-end[3:4],variances,.05,12)
+restored <- c(tail(back,1)[1:2],-tail(back,1)[3:4])
+max(abs(restored-c(0,0,1,1)))
+stopifnot(max(abs(restored-c(0,0,1,1))) < 1e-12)
+pair <- trajectory(1,0,1,1,1)
+H <- rowSums(pair^2)/2
+change <- diff(H)
+round(c(forward_change=change,forward_accept=min(1,exp(-change)),
+        reverse_change=-change,reverse_accept=min(1,exp(change))),5)
+```
+
+**Compare numerical and exact flow.** For $H=(q^2+p^2)/2$, starting at $(1,0)$ gives $(\cos t,-\sin t)$. Hold travel time fixed at two and halve the step repeatedly.
+
+```{r energy-check}
+steps <- 2^(1:7)
+error <- sapply(steps,function(L) {
+  z <- tail(trajectory(1,0,1,2/L,L),1)
+  sqrt(sum((z-c(cos(2),-sin(2)))^2))
+})
+plot(2/steps,error,log="xy",type="b",pch=19,col=blue,xlab="Step size",
+     ylab="Endpoint error",main="Global error at fixed travel time")
+lines(2/steps,tail(error,1)*(max(steps)/steps)^2,lty=2,col=orange)
+```
+
+The dashed reference has slope two on logarithmic axes. The accepted-flow identity combines volume preservation, reversal and the Metropolis test. Small integration error alone does not prove that identity.
+
+# 10.3 The No-U-Turn Sampler
+
+**Manual transmission at average weight and horsepower.** Standardize both predictors using the 32 cars. Use independent $N(0,10^2)$ priors on the three logistic coefficients. In the centered covariates the target prediction equals $E[\operatorname{logit}^{-1}(\beta_0)\mid y]$. Whiten around the posterior mode using a Cholesky factor of its inverse Hessian.
+
+```{r whiten}
+X <- cbind(1,scale(as.matrix(mtcars[,c("wt","hp")])))
+y <- mtcars$am
+potential_beta <- function(b) {
+  eta <- drop(X %*% b)
+  list(U=sum(pmax(eta,0)+log1p(exp(-abs(eta)))-y*eta)+sum(b^2)/200,
+       g=drop(crossprod(X,plogis(eta)-y))+b/100)
+}
+mode <- optim(numeric(3),function(b) potential_beta(b)$U,
+              function(b) potential_beta(b)$g,method="BFGS",
+              control=list(reltol=1e-12))$par
+p <- plogis(drop(X %*% mode))
+A <- t(chol(solve(crossprod(X,(p*(1-p))*X)+diag(.01,3))))
+whitened <- function(q) {
+  at <- potential_beta(mode+drop(A %*% q))
+  list(U=at$U,g=drop(crossprod(A,at$g)))
+}
+```
+
+At each sweep, `slice_nuts_step()` draws a momentum and slice height. It doubles the tree forward or backward, checks both endpoints for turns in each subtree, and samples from the eligible states. Use the notes' fixed step size of 0.40 and depth cap of 7. These shorter classroom runs use 2,000 retained draws per chain.
+
+```{r cars}
+one_chain <- function(q) {
+  prob <- work <- numeric(2000)
+  for (t in 1:2300) {
+    next_state <- slice_nuts_step(q,whitened,.4,max_depth=7)
+    q <- next_state$position
+    if (t>300) {
+      b <- mode + drop(A %*% q)
+      prob[t-300] <- plogis(b[1])
+      work[t-300] <- next_state$steps
+    }
+  }
+  list(prob=prob,work=work)
+}
+chains <- lapply(list(c(-2,-2,-2),c(2,2,2),c(-2,2,-2),c(2,-2,2)),one_chain)
+prob <- sapply(chains,"[[","prob")
+mcse <- apply(prob,2,function(z) batch_precision(z,50)["mcse"])
+c(estimate=mean(prob),pooled_mcse=sqrt(sum(mcse^2))/length(mcse),
+  median_steps=median(unlist(lapply(chains,"[[","work"))))
+par(mfrow=c(1,2),mar=c(4,4,2,1))
+barplot(table(unlist(lapply(chains,"[[","work"))),col=blue,
+        xlab="New leapfrog steps",ylab="Transitions",main="Tree work")
+running <- apply(prob,2,function(v) cumsum(v)/seq_along(v))
+keep <- seq(100,nrow(running),by=20)
+matplot(keep,running[keep,],type="l",lty=1:4,col=c(blue,orange,"grey35","#876886"),
+        main="Four chains",xlab="Retained transitions",ylab="Running prediction")
+abline(h=.145,lty=3)
+```
+
+The dotted line marks the notes' independent importance-sampling estimate, 0.145. The longer four-chain NUTS run reported on the slide gives 0.146 (MCSE 0.00091). Compare the shorter run's difference with its own MCSE. The per-sweep work varies even at a fixed step size.
+
+# 10.4 HMC in published data analyses
+
+**CIFAR photographs.** Use the recorded paired counts from the notes' two-class classroom analysis of 400 held-out photographs. In the paired comparison, 12 labels became correct and 11 became incorrect. One label change alters the accuracy by $1/400$. The negative log score uses the probabilities assigned to observed labels before thresholding.
+
+```{r cifar}
+pairs <- matrix(c(284,11,12,93),2,byrow=TRUE,
+                dimnames=list(clean=c("correct","incorrect"),
+                              strongest_loss=c("correct","incorrect")))
+print(pairs)
+c(clean=sum(pairs[1,])/sum(pairs), strongest=sum(pairs[,1])/sum(pairs))
+# Image 114: first three clean-image draws, then the all-draw probability.
+three <- c(.7560884330,.7593295580,.7016301598)
+p_true <- c(clean=.7966056397,strongest=.7784056416)
+c(three_draw_mean=mean(three),negative_log_score=-log(p_true))
+```
+
+Clean accuracy is 73.75% and the strongest-loss accuracy is 74.00%. Mean negative log score across all images rose from 0.5364 to 0.5512. These are archived classroom results. The calculation above reconstructs the paired accuracy and one image's score.
+
+**Wildflowers.** The slides compare flowering at zero and five pods on the same 607 plant–year records. Reconstruct the first archived draw for plant 104 in year 1 from the rounded coefficients in the notes. Keep both random intercepts fixed in the paired predictions.
+
+```{r flowers}
+eta0 <- -.9182 + 1.2457 + .6639
+eta5 <- eta0+5*(-.0932+.0557)
+probability <- plogis(c(zero=eta0,five=eta5))
+c(probability,change_points=100*diff(probability))
+```
+
+The cohort calculation averages 607 within-draw differences before summarizing across draws. The notes report a posterior mean change of −2.82 points and a 95% interval from −6.87 to 0.12. A single plant's contrast can differ from this average.
+
+**Notre Dame graph.** An observed edge requires a positive latent count. At a fixed weight vector, doubling one link's latent count changes the continuous HMC force at both endpoints. Reproduce the three-page illustration with $w_*=\tau/2=\sigma=1/2$. Here $S=w_*+\sum_iw_i$.
+
+```{r forces}
+w <- c(.5,1,.5)
+S <- sum(w)+.5
+force <- function(count_totals) count_totals-.5-(2*S+1)*w
+rbind(one_count_per_link=force(c(1,2,1)),
+      doubled_first_link=force(c(2,3,1)))
+```
+
+Page 2's force changes from −4.5 to −3.5. This calculation holds hyperparameters fixed during the weight update. In the published graph analysis, the 99% interval for the sparsity parameter was $[0.26,0.30]$. Replicated graphs still contained too few high-degree pages.
+
+R `r getRversion()` · BayesComp `r packageVersion("BayesComp")`

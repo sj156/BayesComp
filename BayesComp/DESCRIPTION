@@ -1,11 +1,12 @@
 Package: BayesComp
 Title: Computational Companion for STA5001
-Version: 0.1.0
+Version: 0.3.0
 Authors@R: person("Sheng", "Jiang", email = "jiangsheng@cuhk.edu.cn",
     role = c("aut", "cre"))
 Description: Data and reusable computations for STA5001 Bayesian and
     Computational Statistics. Includes a quadrature benchmark for the
-    hierarchical Gaussian school-means model.
+    hierarchical Gaussian school-means model, Markov chain algorithms and precision estimates,
+    and Gaussian variational updates.
 License: file LICENSE
 Encoding: UTF-8
 Depends: R (>= 4.1.0)

@@ -25,10 +25,9 @@ notes_figure <- function(file) {
 Work through the examples in order. Section numbers follow the STA5001
 lecture notes, which develop the models and algorithms used here. Open
 `section-04.Rmd` in RStudio and choose **Knit** to reproduce the outputs.
-Install BayesComp with `remotes::install_github("sj156/BayesComp", subdir = "BayesComp")`
-to use the lecture-note figures included in this section.
+From the repository root, run `R CMD INSTALL BayesComp` in a terminal to install the matching package and figures.
 
-# Section 4.1 — Design geometry from three observations
+# Section 4.1 — Gaussian Linear Model Geometry
 
 **Concept.** Least squares projects the response onto the span of the design
 columns. The residual is perpendicular to that span.
@@ -68,7 +67,48 @@ independent pieces of information about noise after two coefficients are fitted.
 **Extension:** duplicate the slope column. Verify that rank falls short of the
 number of coefficients, while the fitted response vector remains unique.
 
-# Section 4.2 — Conjugate updates and joint simulation
+## Which runs separate model size from training tokens?
+
+The slides follow 35 released RedPajama checkpoints. For each record we have
+model size, training tokens, and C4 validation loss. Fit to the 32 checkpoints
+below one billion parameters. Reserve all three larger runs for prediction.
+Rows are checkpoint summaries; comparison conditions on this observed design.
+
+```{r s41-scaling-design, fig.cap="The 32 training checkpoints. Colors and symbols identify model size. Each checkpoint reports loss on the C4 validation data."}
+scaling <- read.csv(system.file("extdata","scaling_runs.csv",
+                               package="BayesComp",mustWork=TRUE))
+training <- subset(scaling,params < 1e9)
+holdout <- subset(scaling,params >= 1e9)
+stopifnot(nrow(training)==32, nrow(holdout)==3, all(table(training$params)==8))
+centers <- colMeans(log2(training[c("params","tokens")]))
+make_design <- function(data) {
+  u <- log2(data$params) - centers[["params"]]
+  v <- log2(data$tokens) - centers[["tokens"]]
+  cbind(intercept=1,size=u,tokens=v,curvature=(u+v)^2)
+}
+design4 <- make_design(training)
+design3 <- design4[,1:3]
+loss <- log(training$loss)
+group <- as.integer(factor(training$params))
+colors <- c("#0072B2","#D55E00","#009E73","#882255")
+symbols <- c(16,17,15,18)
+plot(training$tokens/1e9, loss, log="x", pch=symbols[group],col=colors[group],
+     xlab="Training tokens (billions)", ylab="Log validation loss")
+for (j in sort(unique(group))) {
+  z <- which(group==j)
+  z <- z[order(training$tokens[z])]
+  lines(training$tokens[z]/1e9, loss[z], col=colors[j])
+}
+legend("topright",legend=paste(round(sort(unique(training$params))/1e6),"M parameters"),
+       col=colors,pch=symbols,bty="n",cex=.8)
+```
+
+Within each size group, tokens vary across eight checkpoints. The two centered
+log-base-two predictors encode parameter and token doublings separately.
+Gadre et al.'s released run records supply the 35 rows (revision
+`a003c4913793ac2ae7ef87b28ecb562955d026d5`). The response uses natural log loss.
+
+# Section 4.2 — Conjugate Regression Inference
 
 **Concept.** A Gaussian coefficient prior scaled by the unknown residual variance
 gives a conjugate update. Drawing the variance first lets the coefficient
@@ -156,7 +196,43 @@ notes_figure("section42-cars-update.png")
 Compare posterior variation along their sum and difference. Then investigate why
 replacing the proper prior by the reference kernel makes the posterior improper.
 
-# Section 4.3 — Prior scales and directional shrinkage
+## What is the loss ratio after doubling tokens at fixed size?
+
+Use the same normal–inverse-gamma update as for stopping distance. Here the
+intercept prior center is $\log(3.4)$; slope centers are zero. Conditional
+prior covariance is $\sigma^2\operatorname{diag}(100,4,4)$ and
+$\sigma^2\sim\operatorname{InvGam}(6/2,0.01/2)$. The linear model implies
+that the ratio of conditional median losses is $\exp(\beta_{\mathrm{tokens}})$.
+
+```{r s42-scaling-posterior, fig.cap="Posterior for the ratio of median validation losses after a token doubling at fixed parameter count. The dotted lines are 95% interval endpoints."}
+scaling_prior <- c(log(3.4),0,0)
+base_fit <- reg_fit(design3,loss,scaling_prior,diag(c(100,4,4)),6,.01)
+curved_fit <- reg_fit(design4,loss,c(scaling_prior,0),diag(c(100,4,4,1/16)),6,.01)
+contrast_law <- function(fit,a,extra=0) {
+  c(center=sum(a*fit$mn),
+    scale=sqrt(fit$sn/fit$dn*(drop(crossprod(a,fit$vn%*%a))+extra)),
+    df=fit$dn)
+}
+contrast_quantiles <- function(law) {
+  unname(law["center"] + law["scale"]*qt(c(.025,.5,.975),law["df"]))
+}
+token_law <- contrast_law(base_fit,c(0,0,1))
+ratio <- exp(contrast_quantiles(token_law))
+stopifnot(max(abs(ratio-c(.9546,.9602,.9658)))<.0001)
+set.seed(44012)
+simulated_ratios <- exp(reg_draw(base_fit,20000)$beta[,3])
+hist(simulated_ratios,breaks=36,probability=TRUE,border="white",col="grey80",
+     xlab="Median-loss ratio",main="Doubling the tokens")
+curve(dt((log(x)-token_law["center"])/token_law["scale"], token_law["df"]) /
+        (x*token_law["scale"]),add=TRUE,col="#0072B2",lwd=2)
+abline(v=ratio[c(1,3)],lty=3,lwd=2)
+knitr::kable(data.frame(lower=ratio[1],median=ratio[2],upper=ratio[3]),digits=4)
+```
+
+At fixed model size the posterior median ratio is 0.9602, a roughly 4% reduction.
+This is a comparison under the fitted linear mean model over the training design.
+
+# Section 4.3 — Regression Priors and Shrinkage
 
 **Concept.** A spherical coefficient prior shrinks weak design directions more
 strongly. A g-prior uses the design geometry and retains the same
@@ -212,7 +288,41 @@ substitute for plausible predictions. **Extension:** multiply the linear-model s
 prior variance by four while keeping the intercept prior fixed. Compare
 negative-mean probabilities and the posterior slope interval.
 
-# Section 4.4 — Prediction, extrapolation, and a targeted check
+## What happens along a narrow training design?
+
+Retain the eight runs at about 20 or 40 tokens per parameter. A change along
+the observed size–token direction estimates the sum of the slopes. A change
+at fixed parameter-times-token compute compares their difference. Calculate
+both intervals under the three priors in the slides.
+
+```{r s43-scaling-contrasts, fig.cap="Posterior slope contrasts on the eight-run design. The difference is much more sensitive to the prior."}
+ratio_log <- log2(training$tokens/training$params)
+narrow <- abs(ratio_log-log2(20))<.02 | abs(ratio_log-log2(40))<.02
+Z <- scale(design3[narrow,2:3],center=TRUE,scale=FALSE)
+info <- crossprod(Z)
+Vg <- diag(c(100,1,1)); Vg[-1,-1] <- 4*solve(info)
+prior_choices <- list(Broad=diag(c(100,4,4)), Tight=diag(c(100,.25,.25)), g=Vg)
+narrow_fits <- lapply(prior_choices, function(V)
+  reg_fit(cbind(1,Z),loss[narrow],scaling_prior,V,6,.01))
+stopifnot(sum(narrow)==8,
+          max(abs(eigen(info,symmetric=TRUE)$values-c(60.881,.983)))<.001)
+contrast_intervals <- lapply(c(1,-1), function(sign)
+  vapply(narrow_fits, function(fit)
+    contrast_quantiles(contrast_law(fit,c(0,sign,1))), numeric(3)))
+common_limits <- range(0,unlist(contrast_intervals))
+par(mfrow=c(1,2),mar=c(4,5,3,1))
+for (j in seq_along(contrast_intervals)) {
+  intervals <- contrast_intervals[[j]]
+  plot(intervals[2,],1:3,xlim=common_limits,yaxt="n",ylab="",
+       xlab="Log loss contrast",pch=19,col="#0072B2",
+       main=c("Sum of slopes","Token minus size slope")[j])
+  axis(2, at=1:3,labels=names(narrow_fits),las=1)
+  segments(intervals[1,],1:3,intervals[3,],1:3,col="#0072B2",lwd=2)
+  abline(v=0,lty=3)
+}
+```
+
+# Section 4.4 — Prediction and Model Checking
 
 **Concept.** A future response has uncertainty from the regression mean and
 residual noise. Extrapolation can also reveal sensitivity to the model's
@@ -307,5 +417,60 @@ outliers. The same responses motivated the quadratic revision, so passing its
 curvature check is not independent validation. **Extension:** halve and double
 the prior standard deviation of the quadratic coefficient. Repeat prediction at
 15 and 35 mph and the check; report which conclusion is most sensitive.
+
+## Check curvature, then predict the three larger runs
+
+Remove the intercept and the two slopes from the proposed curvature column.
+Normalize its residual to unit length. The resulting contrast $a^\top y$
+measures curvature left over after fitting the baseline. Replicated
+log losses have a Student contrast with an additional variance term of one
+because $a^\top a=1$. Use the upper tail, as in the lecture.
+
+```{r s44-scaling-check}
+direction <- qr.resid(qr(design3),design4[,"curvature"])
+direction <- direction/sqrt(sum(direction^2))
+observed_T <- sum(direction*loss)
+check_scaling <- function(fit) {
+  a <- drop(crossprod(fit$x,direction))
+  law <- contrast_law(fit,a,extra=1)
+  pt((observed_T-law["center"])/law["scale"],law["df"],lower.tail=FALSE)
+}
+checks <- vapply(list(Linear=base_fit,Curved=curved_fit),check_scaling,numeric(1))
+knitr::kable(data.frame(model=names(checks),observed=observed_T,right_tail=checks),digits=4)
+stopifnot(abs(observed_T-.0858)<.0001, max(abs(checks-c(.0139,.5040)))<.0001)
+```
+
+The linear fit rarely reproduces this much curvature. The curved fit matches
+this statistic on the same data. For a separate comparison, apply both fits to
+the three withheld configurations using the original training centers.
+
+```{r s44-scaling-prediction, fig.cap="Predictive intervals for the three held-out checkpoints, with observed losses marked by crosses. Each prediction uses only the 32 training rows."}
+future_design <- make_design(holdout)
+fits <- list(Linear=base_fit,Curved=curved_fit)
+pred <- lapply(fits, function(fit) {
+  new_x <- future_design[,seq_along(fit$mn),drop=FALSE]
+  t(apply(new_x,1,function(row)
+    exp(contrast_quantiles(contrast_law(fit,row,extra=1)))))
+})
+limits <- range(unlist(pred),holdout$loss)
+run_labels <- paste0(round(holdout$params/1e9,2),"B / ",round(holdout$tokens/1e9),"B")
+plot(1:3,holdout$loss,xlim=c(.78,3.22),ylim=limits,xaxt="n",pch=4,lwd=2,
+     xlab="Parameters / tokens",ylab="Validation loss")
+axis(1,at=1:3,labels=run_labels)
+for (i in 1:2) {
+  x <- 1:3+c(-.09,.09)[i]
+  segments(x,pred[[i]][,1],x,pred[[i]][,3],lwd=2,col=colors[i])
+  points(x,pred[[i]][,2],pch=symbols[i],col=colors[i])
+}
+legend("topright",c("Observed","Linear","Curved"),pch=c(4,symbols[1:2]),
+       col=c("black",colors[1:2]),bty="n",cex=.8)
+rmse <- vapply(pred,function(z) sqrt(mean((holdout$loss-z[,2])^2)),numeric(1))
+print(rmse)
+stopifnot(max(abs(rmse-c(.226,.056)))<.001)
+```
+
+Across these three withheld runs, the curvature term reduces median-prediction
+RMSE from 0.226 to 0.056 loss units. The comparison covers only these three
+larger configurations.
 
 R `r getRversion()` · BayesComp `r utils::packageVersion('BayesComp')`

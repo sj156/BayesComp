@@ -25,12 +25,11 @@ notes_figure <- function(file) {
 Work through the examples in order. Section numbers follow the STA5001
 lecture notes, which develop the models and algorithms used here. Open
 `section-03.Rmd` in RStudio and choose **Knit** to reproduce the outputs.
-Section 3.3 also uses BayesComp for the constructed school data and the
+Section 3.3 also uses BayesComp for Rubin’s Eight Schools data and the
 shared Gaussian and quadrature calculations. The package also supplies
-figures from the lecture notes. Install it with
-`remotes::install_github("sj156/BayesComp", subdir = "BayesComp")`.
+figures from the lecture notes. From the repository root, run `R CMD INSTALL BayesComp` in a terminal.
 
-# Section 3.1 — Paired differences and exact Gaussian inference
+# Section 3.1 — Univariate Gaussian Inference
 
 **Concept.** Pairing removes each subject's common level by working with
 within-subject differences. Prediction for another subject then
@@ -121,7 +120,7 @@ hyperparameters fixed. Compare the change in `bn` and both probabilities.
 Treat the latter as a sensitivity calculation, not independent prior evidence
 learned before these same data were observed.
 
-# Section 3.2 — Equal prior moments, different posterior conclusions
+# Section 3.2 — Prior Specification for Gaussian Models
 
 **Concept.** A prior's mean and variance can leave important features of its
 shape unspecified. In Gaussian denoising, separated prior masses and
@@ -171,237 +170,156 @@ be a plausible signal under a discrete prior.
 Derive the new log posterior odds and plot the resulting mean and variance.
 Locate the observation at which the two signals are equally probable.
 
-# Section 3.3 — Hierarchical Gaussian school means
+# Section 3.3 — Hierarchical Gaussian Models and Partial Pooling
 
-**Concept.** Partial pooling uses a common center and between-school scale to
-share information across schools. The data inform both quantities,
-and integrating over them preserves uncertainty in school effects.
+## County mean or another household?
 
-## Question, data, and model
+The Minnesota radon example starts with measurements from 766 basements in
+85 counties. The package contains county counts and mean log concentrations
+derived from the Gelman–Hill survey records used in the course. Recorded zeros
+were set to 0.1 pCi/L before taking logarithms. Each point below is one county.
 
-**Example.** Use six constructed schools with sample sizes from 5 to
-160. We estimate their means, compare schools, and predict for a new
-school or individual student.
-
-| School | Students sampled | Observed mean | Sampling variance of the mean |
-|:--|--:|--:|--:|
-| A | 5 | 58 | 20 |
-| B | 10 | 82 | 10 |
-| C | 20 | 62 | 5 |
-| D | 40 | 78 | 2.5 |
-| E | 80 | 68 | 1.25 |
-| F | 160 | 74 | 0.625 |
-
-Use $Y_j \mid \theta_j \sim N(\theta_j,100/n_j)$,
-$\theta_j \mid \eta,\tau \sim N(\eta,\tau^2)$,
-$\eta \sim N(70,100)$, and $\tau^2 \sim \operatorname{InvGam}(3,200)$,
-independently a priori. Here $N(m,v)$ uses variance $v$, and the inverse-gamma
-density is proportional to $u^{-a-1}\exp(-b/u)$ for $u>0$.
-The known within-school variance is 100. The displayed summaries suffice for
-this likelihood; individual scores would not add information about school
-means under that assumption.
-
-## 1. Conditional Gaussian calculations
-
-At each scale $\tau$, Gaussian updating gives the posterior mean and variance
-of the shared center. Write $V_j=\tau^2+s_j^2$, where $s_j^2=100/n_j$. The
-center's posterior variance is $v=(1/v_0+\sum_j 1/V_j)^{-1}$ and its mean is
-$m=v(m_0/v_0+\sum_j y_j/V_j)$. The weight on school $j$'s observed mean is
-$w_j=\tau^2/V_j$. For one value of $\tau$, the steps are
-
-```{r schools-conditional}
-library(BayesComp)
-data("school_means", package = "BayesComp")
-
-y <- school_means$observed_mean
-n <- school_means$n
-schools <- school_means$school
-J <- length(y)
-sigma2 <- 100
-s2 <- sigma2 / n
-m0 <- 70
-v0 <- 100
-a0 <- 3
-b0 <- 200
-
-tau_example <- 8
-V <- tau_example^2 + s2
-v <- 1 / (1 / v0 + sum(1 / V))
-m <- v * (m0 / v0 + sum(y / V))
-w <- tau_example^2 / V
-m_school <- w * y + (1 - w) * m
-d <- w * s2
-var_school <- d + (1 - w)^2 * v
-
-check <- school_means_conditional(tau_example, y, s2, m0, v0)
-stopifnot(isTRUE(all.equal(m_school, drop(check$m_school))),
-          isTRUE(all.equal(var_school, drop(check$var))))
-data.frame(school = schools, weight_on_data = w, mean = m_school,
-           sd = sqrt(var_school))
+```{r s33-radon-counties, fig.cap="Observed county means against sample size. The horizontal line marks the sample mean across the 766 basement measurements."}
+radon_file <- system.file("extdata","radon_counties.csv", package="BayesComp", mustWork=TRUE)
+county <- read.csv(radon_file)
+stopifnot(nrow(county)==85, sum(county$n)==766, !anyDuplicated(county$county))
+plot(county$n, county$mean, log="x", pch=19, col="#0072B2",
+     xlab="Basement measurements per county (log scale)", ylab="Mean log radon")
+abline(h=weighted.mean(county$mean,county$n),lty=2)
 ```
 
-The package applies the same update to a vector of scales. Its matrices
-have one row per scale and one column per school. The conditional variance
-`d` is given both the center and scale. The variance `var` integrates out the
-center and therefore includes its uncertainty.
+A small county sample can produce an extreme raw mean. A prediction for
+another household also includes within-county variation. The county means
+alone describe neither individual spread nor posterior uncertainty.
 
-## 2. Marginal scale posterior
+## From an observed coaching estimate to a school effect
 
-Integrate out the school means and center analytically, leaving one positive
-scale. Define the prior on $\tau$ explicitly. The change of variables from
-$\tau^2$ to $\tau$ contributes the Jacobian $2\tau$. The package combines
-this prior with the marginal likelihood and applies the trapezoidal rule
-with spacing 0.005 and upper limit 120. The normalized quadrature weights
-are used for posterior summaries and the cumulative integral for simulation.
+Rubin’s eight studies report coaching effects and standard errors in SAT-Verbal
+points. Use $y_j\mid\theta_j\sim N(\theta_j,s_j^2)$,
+$\theta_j\mid\eta,\tau\sim N(\eta,\tau^2)$, $\eta\sim N(0,20^2)$ and
+$\tau^2\sim\operatorname{InvGam}(3,200)$. Here 200 is the inverse-gamma scale.
+Fit the same model used for the benchmarks in Sections 6–8.
 
-```{r schools-scale-grid}
-log_prior <- function(tau, shape = a0, scale = b0) {
-  ans <- rep(-Inf, length(tau))
-  positive <- tau > 0
-  t <- tau[positive]
-  ans[positive] <- log(2) + shape * log(scale) - lgamma(shape) -
-    (2 * shape + 1) * log(t) - scale / t^2
+```{r s33-eight-schools-data}
+library(BayesComp)
+data("eight_schools", package="BayesComp")
+y <- eight_schools$effect
+se <- eight_schools$se
+schools <- eight_schools$school
+s2 <- se^2
+knitr::kable(eight_schools, col.names=c("School","Estimated effect","Standard error"))
+fixed <- school_means_conditional(5,y,s2,m0=0,v0=400)
+knitr::kable(data.frame(school=schools, weight_on_data=drop(fixed$w),
+                        effect_at_tau_5=drop(fixed$m_school)), digits=3)
+```
+
+At fixed $\tau$, the weight on school $j$'s estimate is
+$\tau^2/(\tau^2+s_j^2)$. A large sampling standard error shifts more weight
+to the shared center. The next calculation also integrates over $\tau$.
+
+## Integrate over the scale and plot the eight intervals
+
+The density for $\tau$ includes the Jacobian $2\tau$. The package combines
+this density with the integrated likelihood using trapezoidal quadrature.
+Each school’s marginal posterior is a mixture of conditional normals.
+
+```{r s33-eight-schools-grid}
+scale_prior <- function(tau) {
+  ans <- rep(-Inf,length(tau))
+  pos <- tau>0
+  t <- tau[pos]
+  ans[pos] <- log(2)+3*log(200)-lgamma(3)-7*log(t)-200/t^2
   ans
 }
-
-g <- school_means_grid(y, s2, m0, v0, log_prior)
-```
-
-## 3. Summaries and numerical accuracy
-
-A school's marginal posterior is a mixture of normals across the scale grid.
-Invert that mixture CDF for credible intervals. The root bracket [0,140]
-contains the requested quantiles for these data; adapt it if the score scale
-changes. Refine grid spacing and extend the range separately. The assertions
-below stop rendering if the stated tolerances fail.
-
-```{r schools-summaries}
-means <- function(g) colSums(g$conditional$m_school*g$weights)
-qmix <- function(j, prob) {
-  uniroot(function(x) {
-    sum(g$weights*pnorm(x, g$conditional$m_school[,j], sqrt(g$conditional$var[,j]))) - prob
-  }, c(0,140))$root
+grid_fit <- function(upper=120, n_grid=24001L) {
+  school_means_grid(y,s2,m0=0,v0=400,log_prior=scale_prior,
+                    upper=upper,n_grid=n_grid)
 }
-lo <- sapply(1:J, qmix, prob=.025)
-hi <- sapply(1:J, qmix, prob=.975)
-cbind(n=n, observed=y, posterior=means(g), lo=lo, hi=hi)
-contrast <- function(g) {
-  delta <- g$conditional$m_school[,2] - g$conditional$m_school[,1]
-  v <- g$conditional$d[,1] + g$conditional$d[,2] +
-    (g$conditional$w[,1]-g$conditional$w[,2])^2*g$conditional$v
-  sum(g$weights*pnorm((delta-5)/sqrt(v)))
+g <- grid_fit()
+effect_means <- function(g) colSums(g$weights*g$conditional$m_school)
+prob_G_above_A <- function(g) {
+  h <- g$conditional
+  i <- g$weights>0 & g$tau>0
+  difference <- h$m_school[i,7]-h$m_school[i,1]
+  variance <- h$d[i,7]+h$d[i,1]+(h$w[i,7]-h$w[i,1])^2*h$v[i]
+  sum(g$weights[i]*pnorm(difference/sqrt(variance)))
 }
-g_fine <- school_means_grid(y, s2, m0, v0, log_prior, n_grid = 48001L)
-g_wide <- school_means_grid(y, s2, m0, v0, log_prior,
-                            upper = 240, n_grid = 48001L)
-stopifnot(max(abs(means(g)-means(g_fine))) < 1e-6,
-          max(abs(means(g)-means(g_wide))) < 1e-6,
-          abs(contrast(g)-contrast(g_fine)) < 1e-6,
-          abs(contrast(g)-contrast(g_wide)) < 1e-6)
-f <- function(t) {
-  exp(log_prior(t) + school_means_log_likelihood(t, y, s2, m0, v0) -
-        g$log_shift)
+for (check in list(grid_fit(120,48001L),grid_fit(240,48001L))) {
+  stopifnot(max(abs(effect_means(check)-effect_means(g)))<1e-6,
+            abs(prob_G_above_A(check)-prob_G_above_A(g))<1e-6)
 }
-tailmass <- integrate(f, 120, Inf)$value /
-            integrate(f, 0, Inf)$value
-stopifnot(tailmass < 1e-8)
-c(E_tau=sum(g$tau*g$weights), contrast=contrast(g), tail=tailmass)
+summaries <- c(mean_tau=sum(g$tau*g$weights),
+               pooling_A=sum((1-g$conditional$w[,1])*g$weights),
+               probability_G_above_A=prob_G_above_A(g))
+print(summaries)
+stopifnot(max(abs(summaries-c(8.1399,.7725,.4785)))<.0001)
 ```
 
-```{r schools-table, echo=FALSE}
-knitr::kable(data.frame(School=schools, n=n, Observed=y,
-                       Posterior=means(g), Lower=lo, Upper=hi), digits=2,
-             caption="School means and 95% equal-tailed credible intervals")
+School A borrows about 77% of its weight from the shared mean on average.
+The posterior probability that G exceeds A is 0.4785. Their raw estimates
+have different sampling errors.
+
+```{r s33-eight-schools-intervals, fig.cap="Observed coaching estimates and posterior mean effects with 95% equal-tailed intervals, in SAT-Verbal points."}
+school_quantile <- function(j,p) {
+  use <- g$weights>0
+  cdf <- function(x) sum(g$weights[use]*pnorm(x, g$conditional$m_school[use,j],
+                                             sqrt(g$conditional$var[use,j])))
+  uniroot(function(x) cdf(x)-p,c(-100,100))$root
+}
+intervals <- vapply(1:8, function(j) vapply(c(.025,.975),
+                          function(p) school_quantile(j,p), numeric(1)), numeric(2))
+order_y <- 8:1
+plot(y, order_y, xlim=range(y, intervals), ylim=c(-1,8.5), yaxt="n", ylab="School",
+     xlab="Coaching effect (SAT-Verbal points)", pch=1)
+axis(2,at=order_y,labels=schools,las=1)
+segments(intervals[1,],order_y,intervals[2,],order_y,col="#0072B2",lwd=2)
+points(effect_means(g),order_y,pch=19,col="#0072B2")
+points(y,order_y,pch=1)
+legend("bottomright",c("Observed","Posterior mean"),pch=c(1,19),
+       col=c("black","#0072B2"),bty="n")
 ```
 
-The posterior mean of $\tau$ is about 8.8324. The probability that school B's
-mean exceeds A's by more than five points is about 0.99826. The estimated omitted tail
-mass is about $1.84\times10^{-12}$. Small integration error does not establish
-that the model assumptions are appropriate.
+## Simulate a joint comparison and three predictions
 
-```{r schools-interval-plot, echo=FALSE, out.width="100%", fig.cap="Earlier lecture notes, Section 3.3. This figure uses the six constructed schools in the companion."}
-notes_figure("section3-school-posterior.png")
-```
+Draw $\tau$ from the numerical CDF, then draw a single shared $\eta$ for all
+eight schools. Reuse the same $\eta$ in each school update. Compare a repeat
+study in school A, the underlying effect in a new school, and a study estimate
+in that new school. Each repeat study has a standard error of 15 points.
 
-Intervals describe uncertainty about school means, not the spread of individual
-student scores. School A moves toward the shared center more than school F.
-
-## 4. Joint posterior draws and prediction
-
-Each row uses one scale and one shared center for all schools. This preserves
-dependence for joint comparisons and rankings. The grid inverse CDF is a
-numerical approximation; conditional normal sampling is exact. With fresh
-randomness across rows there is no Markov-chain burn-in or mixing problem.
-
-```{r schools-joint-draws}
-set.seed(33022); S <- 100000
+```{r s33-eight-schools-prediction}
+set.seed(33081)
+S <- 100000
 keep <- !duplicated(g$cdf)
-tau <- approx(g$cdf[keep], g$tau[keep],
-              xout=runif(S), rule=2)$y
-p <- school_means_conditional(tau, y, s2, m0, v0)
-eta <- rnorm(S, p$m, sqrt(p$v))
-theta <- p$w*matrix(rep(y, each=S), nrow=S) +
-  (1-p$w)*eta + matrix(rnorm(S*J), S)*sqrt(p$d)
-newmean <- rnorm(S, eta, tau)
-newstudent <- rnorm(S, newmean, sqrt(sigma2))
-in_A <- rnorm(S, theta[,1], sqrt(sigma2))
-joint <- mean(theta[,2]-theta[,1] > 5 &
-              theta[,4]-theta[,3] > 5)
-mcse <- sqrt(joint*(1-joint)/S)
-best <- tabulate(max.col(theta), nbins=J)/S
-c(joint=joint, MCSE=mcse)
-best  # posterior probability each school has the largest mean
-c(existing_student=sd(in_A), new_school=sd(newmean),
-  new_school_student=sd(newstudent))
+tau <- approx(g$cdf[keep],g$tau[keep],xout=runif(S),rule=2)$y
+params <- school_means_conditional(tau,y,s2,0,400)
+eta <- rnorm(S,params$m,sqrt(params$v))
+theta <- sweep(params$w,2,y,"*")+(1-params$w)*eta +
+         matrix(rnorm(S*8),S,8)*sqrt(params$d)
+joint <- theta[,1]-theta[,3]>5 & theta[,7]-theta[,5]>5
+new_effect <- rnorm(S,eta,tau)
+repeat_A <- rnorm(S,theta[,1],se[1])
+repeat_new <- rnorm(S,new_effect,se[1])
+est <- mean(theta[,7]>theta[,1])
+mcse <- sqrt(est*(1-est)/S)
+stopifnot(abs(est-summaries["probability_G_above_A"])<5*mcse)
+c(joint_probability=mean(joint), joint_MCSE=sqrt(mean(joint)*(1-mean(joint))/S),
+  repeat_A_SD=sd(repeat_A), new_effect_SD=sd(new_effect), repeat_new_SD=sd(repeat_new))
 ```
 
-With seed 33022 and 100,000 draws, the joint contrast probability is 0.99819
-with Monte Carlo standard error about 0.000134. Predictive standard deviations
-are approximately 10.8 for a student in school A, 9.8 for a new school's mean,
-and 14.0 for a student in that new school. These are three distinct targets.
+The new-school effect has posterior predictive SD about 9.8 points.
+Sampling variation increases the SD for a new study there to about 17.9.
+For an independent study in school A, its existing evidence reduces the SD
+to about 17.1.
 
-Plot the three simulated predictive distributions on a common score axis.
-Each curve corresponds to a different prediction target.
+**Extension.** Refit using a half-normal prior with scale 10 for $\tau$. Compare the
+A and G intervals and their joint comparison with the inverse-gamma fit.
 
-```{r schools-prediction-plot}
-curves <- list(density(in_A), density(newmean), density(newstudent))
-plot(curves[[1]], xlim=range(vapply(curves, function(d) range(d$x),
-                                  numeric(2))),
-     ylim=c(0,max(vapply(curves, function(d) max(d$y), numeric(1)))),
-     xlab="Score or school mean", main="Three predictive targets", lwd=2)
-lines(curves[[2]], col="steelblue", lwd=2, lty=2)
-lines(curves[[3]], col="darkorange", lwd=2, lty=3)
-legend("topright", c("Student in school A", "New school mean", "New-school student"),
-       col=c("black","steelblue","darkorange"), lty=1:3, lwd=2, bty="n")
-```
-
-## 5. Prior sensitivity: an extension to try
-
-Repeat the grid, summaries, and simulation with inverse-gamma scale 50 and
-800, keeping the shape at 3. Then try a half-normal prior on the
-between-school standard deviation with scale 10. For each alternative, use
-the resulting grid in place of `g` and repeat the numerical checks with
-the corresponding log prior.
-
-```{r schools-prior-alternatives, eval=FALSE}
-grid_ig50 <- school_means_grid(y, s2, m0, v0,
-                               function(tau) log_prior(tau, scale = 50))
-grid_ig800 <- school_means_grid(y, s2, m0, v0,
-                                function(tau) log_prior(tau, scale = 800))
-half_normal <- function(tau) log(2) + dnorm(tau, sd = 10, log = TRUE)
-grid_half_normal <- school_means_grid(y, s2, m0, v0, half_normal)
-```
-
-Compare school A's interval, the scale posterior, and the three predictive
-distributions. Increasing the draw count reduces Monte Carlo error. The
-comparison across priors measures sensitivity to the model specification.
-
-# Section 3.4 — Gaussian geometry and exact simulation
+# Section 3.4 — Multivariate Gaussian Geometry and Inference
 
 **Concept.** A covariance factor maps independent standard normals to correlated
 normals. Its inverse maps a Gaussian probability ellipse to a circle.
 
-**Example.** Generate a bivariate Gaussian with $\boldsymbol\mu=(1,-1)^\top$ and
+**Example.** Generate a bivariate Gaussian with $\boldsymbol\mu=(0,0)^\top$ and
 $\Sigma=\begin{pmatrix}4&2\\2&2\end{pmatrix}$.
 R's `chol` returns the **upper** factor, so a column-vector implementation
 uses its transpose. With draws stored as rows, right multiplication by the
@@ -410,7 +328,7 @@ upper factor gives the same transformation.
 ```{r gaussian-cholesky}
 set.seed(3405)
 r <- 50000L
-mu <- c(1, -1)
+mu <- c(0, 0)
 Sigma <- matrix(c(4, 2, 2, 2), 2, 2)
 upper <- chol(Sigma)
 z <- matrix(rnorm(2 * r), ncol=2)
@@ -452,7 +370,7 @@ marginal variances. **Extension:** replace the off-diagonal covariance by zero
 while holding both variances fixed. Compare ellipse orientation and the
 variance of the difference between coordinates.
 
-# Section 3.5 — Scatter and joint covariance inference
+# Section 3.5 — Gaussian Covariance Models and Conjugacy
 
 **Concept.** The normal–inverse-Wishart update uses centered scatter and a
 separate contribution from disagreement between the prior and sample

@@ -1,3 +1,8 @@
 export(school_means_conditional)
 export(school_means_grid)
 export(school_means_log_likelihood)
+export(batch_precision)
+export(gaussian_cavi)
+export(mh_log_acceptance)
+export(slice_nuts_step)
+export(finite_chain_precision)

@@ -1,0 +1,264 @@
+---
+title: "Section 9 — Data Augmentation"
+subtitle: "STA5001 R Computational Companion"
+author: "STA5001 Bayesian & Computational Statistics"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: show
+    code_download: true
+    self_contained: true
+    math_method: mathml
+---
+
+Reproduce the uncertainty decomposition, the missing setosa measurement, the six exposure groups, and the Old Faithful predictive comparison. Each investigation uses the model and units of the corresponding slide. Section 9.3 requires the **BayesLogit** package for exact Pólya–Gamma draws.
+
+```{r setup, message=FALSE}
+library(BayesComp)
+set.seed(500109)
+knitr::opts_chunk$set(fig.width=7, fig.height=3.7, dpi=120)
+blue <- "#1f6681"
+orange <- "#b55b36"
+```
+
+# 9.1 Augmented targets and computational cost
+
+**Random imputation.** Take one observation $y_1=2$ from $N(\theta,1)$ with $\theta\sim N(0,1)$. The observed-data posterior is $N(1,1/2)$. A missing second observation has predictive law $Z\mid y_1\sim N(1,3/2)$. Conditional on $Z$, the posterior is $N((2+Z)/3,1/3)$. Average these conditional distributions. Then compare with the distribution obtained by fixing $Z$ at its predictive mean.
+
+```{r spread}
+z <- rnorm(30000, 1, sqrt(1.5))
+m <- (2 + z)/3
+theta <- rnorm(length(z), m, sqrt(1/3))
+print(c(within=1/3, between=var(m), total=var(theta)))
+hist(theta, breaks=50, probability=TRUE, border=NA, col="grey88",
+     xlab=expression(theta), main="One missing observation")
+curve(dnorm(x, 1, sqrt(1/2)), add=TRUE, col=blue, lwd=2)
+curve(dnorm(x, 1, sqrt(1/3)), add=TRUE, col=orange, lty=2, lwd=2)
+legend("topright", c("Observed-data posterior", "Fix missing value at 1"),
+       col=c(blue,orange), lty=1:2, bty="n")
+```
+
+**Cost of redundant draws.** With $r$ observed and $m$ missing responses, one Gibbs sweep has autoregression coefficient $a=m/(1+r+m)$. Combining the Gaussian conditionals gives an AR(1) transition about the observed-data posterior mean. Its integrated autocorrelation time is $(1+a)/(1-a)$.
+
+```{r redundant}
+r <- 10
+missing <- c(0, 10, 50, 100, 250)
+lag1 <- missing/(1+r+missing)
+data.frame(missing, posterior_sd=1/sqrt(1+r), lag1,
+           effective_draws_per_1000=round(1000*(1-lag1)/(1+lag1)))
+```
+
+**Probit utilities.** There are four trials at each of six exposure levels. Use $N(0,4I)$ coefficient priors. Draw each latent Gaussian conditional on its observed sign. Then sample the intercept and slope from the Gaussian conditional. Monitor $\Delta=p(2)-p(0)$ in percentage points.
+
+```{r probit}
+x <- -2:3
+y <- c(0,1,1,3,3,4)
+X <- cbind(intercept=1, exposure=x)
+Z <- X[rep(seq_along(x), each=4), , drop=FALSE]
+response <- unlist(lapply(y, function(k) rep(c(1,0), c(k,4-k))))
+V <- solve(crossprod(Z) + diag(.25,2))
+beta <- c(0,0)
+probit_delta <- numeric(5000)
+for (i in seq_along(probit_delta)) {
+  eta <- drop(Z %*% beta)
+  # Draw positive signed utilities with a stable upper-tail inversion.
+  sign_y <- 2*response-1
+  upper <- log(runif(length(eta))) + pnorm(sign_y*eta, log.p=TRUE)
+  latent <- sign_y*(sign_y*eta + qnorm(upper, lower.tail=FALSE, log.p=TRUE))
+  beta <- drop(V %*% crossprod(Z,latent) + t(chol(V)) %*% rnorm(2))
+  probit_delta[i] <- 100*(pnorm(beta[1]+2*beta[2])-pnorm(beta[1]))
+}
+batch_precision(tail(probit_delta, 4000), 80)
+```
+
+The slide's quadrature reference is 49.1 percentage points. The batch-means standard error measures simulation uncertainty in the estimated mean.
+
+# 9.2 Missing data and Gaussian imputation
+
+**Setosa prediction.** Mask the first sepal length in `iris`, retaining its width of 3.5 cm. Under the notes' ignorable recording model, the other 49 observations determine the conditional regression of length on width. The normal–inverse-Wishart prior has $m_0=(5,3.5)$, $\kappa_0=0.2$, $\nu_0=4$, and $S_0=0.25I$. Reexpress it as the conjugate regression of length on centered width. The conditional predictive reference is Student $t$.
+
+```{r iris}
+flowers <- subset(iris, Species=="setosa")
+train <- flowers[-1,]
+design <- cbind(1, train$Sepal.Width-3.5)
+response_cm <- train$Sepal.Length
+prior_mean <- c(5,0)
+prior_precision <- diag(c(.2,.25))
+precision <- prior_precision + crossprod(design)
+cov_scale <- solve(precision)
+center <- drop(cov_scale %*% (prior_precision %*% prior_mean + crossprod(design,response_cm)))
+shape <- (4+nrow(design))/2
+rate <- (.25 + sum(response_cm^2) + sum(prior_mean*(prior_precision %*% prior_mean)) -
+           sum(center*(precision %*% center)))/2
+at <- c(1,flowers$Sepal.Width[1]-3.5)
+location <- sum(at*center)
+scale_cm <- sqrt(rate/shape*(1+drop(crossprod(at,cov_scale %*% at))))
+band <- location + scale_cm*qt(c(.025,.975),2*shape)
+above <- pt((5.2-location)/scale_cm,2*shape, lower.tail=FALSE)
+c(lower=band[1],upper=band[2],above_5.2=above)
+stopifnot(max(abs(band-c(4.563,5.543))) < .002)
+curve(dt((x-location)/scale_cm,2*shape)/scale_cm,4.2,5.9,
+      xlab="Setosa sepal length (cm) at width 3.5 cm", ylab="Predictive density",
+      main="Length of the withheld flower", lwd=2,col=blue)
+abline(v=c(band,flowers$Sepal.Length[1]),lty=c(2,2,1),col=c(blue,blue,orange))
+```
+
+The two dashed lines bracket 95% of predictive mass. The solid orange line marks the withheld length, 5.1 cm. **Run the augmented Gibbs sampler.** Each iteration imputes the missing length conditional on the current width, mean and covariance. Draw a new covariance and mean from their normal–inverse-Wishart complete-data posterior. Compare the chain directly with the exact conditional prediction.
+
+```{r iris-augmented}
+completed <- as.matrix(flowers[,c("Sepal.Length","Sepal.Width")])
+mu <- c(5,3.5)
+Sigma <- diag(.2,2)
+n <- nrow(completed)
+imputed <- numeric(6000)
+for (i in seq_along(imputed)) {
+  slope <- Sigma[1,2]/Sigma[2,2]
+  cond_mean <- mu[1]+slope*(completed[1,2]-mu[2])
+  cond_sd <- sqrt(Sigma[1,1]-slope*Sigma[1,2])
+  completed[1,1] <- imputed[i] <- rnorm(1,cond_mean,cond_sd)
+  bar <- colMeans(completed)
+  post_mean <- (.2*c(5,3.5)+n*bar)/(.2+n)
+  scale_S <- diag(.25,2)+crossprod(sweep(completed,2,bar))+
+    .2*n/(.2+n)*tcrossprod(bar-c(5,3.5))
+  Sigma <- solve(rWishart(1,4+n,solve(scale_S))[,,1])
+  mu <- drop(post_mean+t(chol(Sigma/(.2+n))) %*% rnorm(2))
+}
+indicator <- as.numeric(tail(imputed,5000)>5.2)
+p_gibbs <- batch_precision(indicator,100)
+c(exact=above, gibbs=unname(p_gibbs["mean"]), mcse=unname(p_gibbs["mcse"]))
+```
+
+The exact probability of exceeding 5.2 cm is 0.2746. Withholding values that depend on their unobserved length would require specifying the recording mechanism.
+
+# 9.3 Pólya–Gamma augmentation for logistic regression
+
+Use the same six groups and prior. For a group, $\kappa_i=y_i-2$ and $\omega_i\mid\beta\sim\mathrm{PG}(4,x_i^\top\beta)$. The Gaussian coefficient precision is $X^\top\Omega X+I/4$. Recompute the contrast using the logistic link at **each** draw.
+
+```{r logistic}
+beta <- numeric(2)
+delta <- numeric(5000)
+for (i in seq_along(delta)) {
+  weights <- BayesLogit::rpg.devroye(6, h=rep(4L,6), z=drop(X %*% beta))
+  U <- chol(crossprod(X,weights*X)+diag(.25,2))
+  mean_beta <- backsolve(U,forwardsolve(t(U),crossprod(X,y-2)))
+  beta <- drop(mean_beta+backsolve(U,rnorm(2)))
+  delta[i] <- 100*(plogis(beta[1]+2*beta[2])-plogis(beta[1]))
+}
+summ <- function(v) c(batch_precision(tail(v,4000),80)[1:2],
+                       quantile(tail(v,4000), c(.025,.975)))
+rbind(probit=summ(probit_delta), logistic=summ(delta))
+plot(density(tail(delta,4000)), col=blue, lwd=2, main="Exposure contrast",
+     xlab="p(2) minus p(0), percentage points",xlim=c(0,100))
+lines(density(tail(probit_delta,4000)), col=orange,lty=2,lwd=2)
+legend("topright", c("Logistic", "Probit"), col=c(blue,orange), lty=1:2,bty="n")
+```
+
+**Recompute both references.** For each link, evaluate the six binomial likelihoods and the two Gaussian priors on a coefficient grid. Use normalized weights to average the probability contrast and find its equal-tailed interval. Refine the grid and inspect the mass at its boundary.
+
+```{r binary-grid}
+contrast_grid <- function(link, step) {
+  axes <- seq(-8,8,by=step)
+  grid <- expand.grid(a=axes,b=axes)
+  log_mass <- dnorm(grid$a,0,2,log=TRUE)+dnorm(grid$b,0,2,log=TRUE)
+  for (j in seq_along(x)) {
+    log_mass <- log_mass+dbinom(y[j],4,link(grid$a+x[j]*grid$b),log=TRUE)
+  }
+  w <- exp(log_mass-max(log_mass)); w <- w/sum(w)
+  theta <- 100*(link(grid$a+2*grid$b)-link(grid$a))
+  ix <- order(theta); cw <- cumsum(w[ix])
+  q <- sapply(c(.025,.975),function(p) theta[ix[which(cw>=p)[1]]])
+  c(mean=sum(w*theta),low=q[1],high=q[2],
+    edge=sum(w[abs(grid$a)==8 | abs(grid$b)==8]))
+}
+rbind(probit_coarse=contrast_grid(pnorm,.08),
+      probit_fine=contrast_grid(pnorm,.04),
+      logistic_coarse=contrast_grid(plogis,.08),
+      logistic_fine=contrast_grid(plogis,.04))
+```
+
+The slide's logistic quadrature gives a mean of 49.3 points and a central interval of 23.6–75.6 points. Compare the simulated endpoints with that interval and the simulated mean with its batch error. Probit and logistic use different links, even with identical data and coefficient priors.
+
+# 9.4 Bayesian finite mixture models
+
+**Old Faithful.** Predict the next wait in minutes. Give two component weights a uniform Dirichlet prior. Independently for each component, take $\sigma_k^2\sim\mathrm{IG}(3,80)$ and $\mu_k\mid\sigma_k^2\sim N(70,\sigma_k^2/0.08)$. Draw labels, weights, then component parameters. Predictions average both components without ordering their labels.
+
+```{r faithful}
+waiting <- faithful$waiting
+component <- function(values, m0=70, b0=.08, c0=3, d0=80) {
+  b <- b0 + length(values)
+  m <- (b0*m0+sum(values))/b
+  c(m=m,b=b,shape=c0+length(values)/2,
+    rate=d0+(sum((values-m)^2)+b0*(m-m0)^2)/2)
+}
+mix_chain <- function(start) {
+  mu <- start
+  sd_k <- c(6,8)
+  w <- c(.5,.5)
+  draws <- matrix(NA_real_,3000,6)
+  for (i in 1:3500) {
+    log_odds <- log(w[2]/w[1])+dnorm(waiting,mu[2],sd_k[2],log=TRUE)-
+      dnorm(waiting,mu[1],sd_k[1],log=TRUE)
+    z <- rbinom(length(waiting),1,plogis(log_odds))+1
+    w <- rgamma(2,1+tabulate(z,2)); w <- w/sum(w)
+    for (k in 1:2) {
+      pars <- component(waiting[z==k])
+      sd_k[k] <- sqrt(1/rgamma(1,pars["shape"],rate=pars["rate"]))
+      mu[k] <- rnorm(1,pars["m"],sd_k[k]/sqrt(pars["b"]))
+    }
+    if (i>500) draws[i-500,] <- c(mu,sd_k,w)
+  }
+  draws
+}
+chains <- list(mix_chain(c(51,87)),mix_chain(c(87,51)))
+mix_cdf <- function(v,s) s[,5]*pnorm(v,s[,1],s[,3])+s[,6]*pnorm(v,s[,2],s[,4])
+t(sapply(chains,function(s) batch_precision(1-mix_cdf(70,s),60)[1:2]))
+s <- do.call(rbind,chains)
+one <- component(waiting)
+one_scale <- sqrt(one["rate"]/one["shape"]*(1+1/one["b"]))
+one_cdf <- function(v) pt((v-one["m"])/one_scale,df=2*one["shape"])
+rbind(observed=c(above70=mean(waiting>70),gap=mean(waiting>67.5 & waiting<72.5)),
+      one=c(1-one_cdf(70),one_cdf(72.5)-one_cdf(67.5)),
+      two=c(mean(1-mix_cdf(70,s)),mean(mix_cdf(72.5,s)-mix_cdf(67.5,s))))
+grid <- seq(39,106,length.out=220)
+hist(waiting,breaks=seq(38,110,4),probability=TRUE,col="grey88",border="white",
+     main="Old Faithful waiting times",xlab="Minutes")
+lines(grid,dt((grid-one["m"])/one_scale,2*one["shape"])/one_scale,col=orange,lty=2,lwd=2)
+lines(grid,sapply(grid,function(v) mean(s[,5]*dnorm(v,s[,1],s[,3])+
+                                         s[,6]*dnorm(v,s[,2],s[,4]))),col=blue,lwd=2)
+abline(v=70,lty=3)
+legend("topleft",c("One component","Two components"),lty=c(2,1),
+       col=c(orange,blue),bty="n")
+```
+
+The two-component model assigns less mass to the gap around 70 minutes. The observed gap fraction and the predictive gap probability answer different questions. Compare the two label-swapped starts using the tail probability and its simulation error.
+
+**Exact allocation check.** For the notes' eight constructed measurements, enumerate all 256 allocations. Integrating the component parameters gives Student predictive densities. Normalize the allocation masses and compare the central pair's membership with the two extremes.
+
+```{r exact-mixture}
+v <- c(-2.5,-2,-1.5,-.2,.2,1.5,2,2.5)
+alloc <- as.matrix(expand.grid(rep(list(1:2),length(v))))
+terms <- t(apply(alloc,1,function(labels) {
+  n <- tabulate(labels,2)
+  log_mass <- lbeta(1+n[1],1+n[2])
+  density0 <- 0
+  for (k in 1:2) {
+    a <- component(v[labels==k],0,1,2,1)
+    log_mass <- log_mass-n[k]/2*log(2*pi)-log(a["b"])/2+
+      lgamma(a["shape"])-lgamma(2)-a["shape"]*log(a["rate"])
+    scale <- sqrt(a["rate"]/a["shape"]*(1+1/a["b"]))
+    density0 <- density0+(n[k]+1)/(length(v)+2)*dt(-a["m"]/scale,2*a["shape"])/scale
+  }
+  unname(c(log_mass,density0))
+}))
+mass <- exp(terms[,1]-max(terms[,1])); mass <- mass/sum(mass)
+answer <- c(density_at_zero=sum(mass*terms[,2]),central=sum(mass*(alloc[,4]==alloc[,5])),
+            extremes=sum(mass*(alloc[,1]==alloc[,8])))
+stopifnot(abs(answer[1]-.226)<.001,abs(answer[2]-.656)<.001)
+answer
+```
+
+**Explore.** Relabel every allocation and check the three summaries. Then change the prior scale for the component means to see which summaries are most sensitive to separation.
+
+R `r getRversion()` · BayesComp `r packageVersion("BayesComp")`

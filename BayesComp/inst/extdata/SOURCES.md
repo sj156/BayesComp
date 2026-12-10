@@ -1,0 +1,10 @@
+# Inputs for the computational companion
+
+| Files | Origin and transformations |
+|---|---|
+| radon_counties.csv | Gelman and Hill's home radon survey, distributed with the Stan ARM examples. Retain Minnesota basement records, take the natural logarithm of activity in pCi/L with a floor of 0.1, and calculate the count and mean by county. The 85 rows summarize 766 observations. [Survey file](https://sites.stat.columbia.edu/gelman/arm/examples/radon/srrs2.dat) |
+| scaling_runs.csv | RedPajama model runs from Gadre et al. Each row retains the parameter count, training tokens, checkpoint, training identifier and C4 validation loss used in the lecture extract. The Section 4 notebook identifies the fitting and held-out rows. [Versioned run records](https://github.com/mlfoundations/scaling/tree/a003c4913793ac2ae7ef87b28ecb562955d026d5/exp_data/models) |
+| rg-lake-acidity.csv | Eastern Lake Survey observations from 155 Wisconsin lakes. The analysis uses log(ANC + 50) on the supplied scale and gives equal weight to each observation. [Mixture data collection](https://people.maths.bris.ac.uk/~mapjg/mixdata) |
+| white-sands-samples.csv and intcal20-19-27ka.csv | Two seed and two pollen radiocarbon determinations in the STA5001 White Sands example (Springer et al., Table S4). The calibration extract contains the IntCal20 grid used over 19–27 thousand calendar years BP (Reimer et al., 2020). |
+| epilepsy_patients.csv | MASS 7.3-65, epil data. Each row retains treatment, one eight-week baseline, and the sum of four two-week follow-ups for one trial participant. Subject 8's third follow-up is 23 in this release. |
+| digit_images.csv, digit_contributions.csv and digit_masks.csv | Two selected held-out eights from the scikit-learn optical digits dataset. Each image has 64 pixels. The other files store trained hidden-unit contributions, output bias and 100 inverted-dropout masks. The course experiment has 267 training cases and 90 test cases. Reproduce these files with tools/generate-digit-example.py in the source package. |

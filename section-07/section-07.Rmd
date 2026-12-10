@@ -1,6 +1,6 @@
 ---
 title: "Section 7 — Gibbs Sampling Investigations"
-subtitle: "STA5001 Exercise Companion"
+subtitle: "STA5001 R Computational Companion"
 author: "STA5001 Bayesian & Computational Statistics"
 output:
   html_document:
@@ -16,6 +16,29 @@ output:
 These investigations extend the worked examples in the STA5001 lecture notes.
 Use the section numbers to find the Gibbs updates and model derivations.
 The code chunks supply data for the investigations.
+
+# 7.1 Local image updates at fixed temperature
+
+The image-restoration slides illustrate how a local conditional avoids summing over all complete images. First test the update on two pixels with states 0 or 1, energy $-2x_1x_2$ and temperature one. Draw the first pixel given its neighbor, then use the new first pixel to draw the second.
+
+```{r two-pixel-restoration, fig.cap="Gibbs frequencies against the normalized exact probabilities for the two-pixel system."}
+set.seed(701)
+state_grid <- expand.grid(x1=0:1,x2=0:1)
+truth <- with(state_grid,exp(2*x1*x2)); truth <- truth/sum(truth)
+pixel <- c(0,0); label <- integer(12000)
+for (i in seq_along(label)) {
+  pixel[1] <- rbinom(1,1,plogis(2*pixel[2]))
+  pixel[2] <- rbinom(1,1,plogis(2*pixel[1]))
+  label[i] <- 1+pixel[1]+2*pixel[2]
+}
+freq <- tabulate(label[-(1:200)],4)/11800
+barplot(rbind(truth,freq),beside=TRUE,names.arg=c("00","10","01","11"),
+        col=c("#266380","#D69A63"),legend.text=c("Exact","Gibbs"),
+        xlab="Pixel pair",ylab="Probability",args.legend=list(x="topleft",bty="n"))
+stopifnot(max(abs(freq-truth)) < .025)
+```
+
+The 11 configuration receives $e^2$ times the mass of 00. Each site update uses only the two weights for that pixel. In the full image model the observed intensity adds a local data term to these weights.
 
 # 7.2 Constructing a Gibbs sampler
 
@@ -84,8 +107,44 @@ knitr::kable(eight_schools, col.names = c("School", "Estimated effect", "SE"))
 1. Estimate $\Pr(\theta_G>\theta_A\mid\mathbf y)$ and the posterior
    variance of $\theta_G-\theta_A$ from the paired draws.
 2. Shuffle the G draws within each chain and repeat both calculations.
-3. Use the covariance term in the variance of the contrast and the joint
-   contours in panel A of Figure 7.2.3 to explain the effect of shuffling.
+3. Use the covariance term in the variance of the contrast and the joint-school plot below to explain the effect of shuffling.
+
+### Worked simulation of the paired school comparison
+
+The variance update uses shape $3+8/2$ and scale $200+\sum_j(\theta_j-\eta)^2/2$. Track each effect contrast in the same completed sweep. Preserve chain boundaries when estimating Monte Carlo error.
+
+```{r paired-school-fit, fig.cap="Paired effects for schools A and G. Draws above the diagonal favor G."}
+school_scan <- function(start, seed, keep=40000, warm=2000) {
+  set.seed(seed); eta <- start[1]; tau2 <- start[2]^2
+  y <- eight_schools[[2]]; se <- eight_schools[[3]]
+  out <- matrix(NA_real_,keep,2,dimnames=list(NULL,c("A","G")))
+  for (i in seq_len(keep+warm)) {
+    v <- 1/(1/se^2+1/tau2)
+    theta <- rnorm(8,v*(y/se^2+eta/tau2),sqrt(v))
+    v_eta <- 1/(1/400+8/tau2)
+    eta <- rnorm(1,v_eta*sum(theta)/tau2,sqrt(v_eta))
+    tau2 <- 1/rgamma(1,7,rate=200+sum((theta-eta)^2)/2)
+    if (i>warm) out[i-warm,] <- theta[c(1,7)]
+  }
+  out
+}
+starts <- list(c(-15,2),c(0,6),c(10,15),c(30,30))
+school_runs <- Map(school_scan,starts,7301:7304)
+school_result <- function(run) {
+  paired <- run[,2]-run[,1]
+  shuffled <- sample(run[,2])-run[,1]
+  c(paired=mean(paired>0),shuffled=mean(shuffled>0),
+    paired_var=var(paired),shuffled_var=var(shuffled),
+    mcse=unname(BayesComp::batch_precision(as.numeric(paired>0),200)["mcse"]))
+}
+print(t(vapply(school_runs, school_result, numeric(5))))
+pts <- school_runs[[1]][seq(1,40000,by=20),]
+plot(pts,pch=16,cex=.45,col=adjustcolor("#266380",.35),
+     xlab="School A effect",ylab="School G effect",asp=1)
+abline(0,1,lty=2)
+```
+
+Shuffling preserves each marginal histogram and removes their covariance. Compare the two contrast variances across all four starts.
 
 ## When did the coal-disaster rate change? {#gibbs-change-point}
 
@@ -171,6 +230,28 @@ for $j=1,2$ and put $S_k=\sum_{i=1}^k y_i$.
 
 # 7.3 Invariance and convergence of Gibbs sweeps
 
+## Reusing the latest coordinate on a Gaussian ridge
+
+For a bivariate standard Gaussian with correlation $\rho$, each conditional variance is $1-\rho^2$. One sequential sweep sends the old second-coordinate mean to $\rho^2$ times its old value. Check the resulting lag correlation at two ridge widths.
+
+```{r gibbs-ridge,fig.cap="Lag correlations for the second coordinate of a sequential Gaussian Gibbs sampler."}
+ridge_run <- function(r) {
+  x <- 0; z <- numeric(10000)
+  for (i in 2:length(z)) {
+    x <- rnorm(1,r*z[i-1],sqrt(1-r^2))
+    z[i] <- rnorm(1,r*x,sqrt(1-r^2))
+  }
+  drop(acf(z[-(1:200)],lag.max=15,plot=FALSE)$acf)
+}
+set.seed(7310)
+rr <- c(.5,.95)
+matplot(0:15,sapply(rr,ridge_run),type="b",pch=c(16,1),lty=1:2,
+        col=c("#266380","#A64C28"),xlab="Lag (complete sweeps)",ylab="Autocorrelation")
+for(j in 1:2) lines(0:15,rr[j]^(2*(0:15)),col="grey45",lty=3)
+legend("topright",c("Correlation 0.50","Correlation 0.95","Exact correlation decay"),
+       col=c("#266380","#A64C28","grey45"),lty=1:3,bty="n")
+```
+
 ## Diagnosing an unexplored part of the support
 
 Can Gibbs summaries agree with the target when the chain has missed part of
@@ -199,6 +280,60 @@ updates $X$ given $Y$ and then $Y$ given the new $X$.
    joint block changes what the chain can reach.
 
 # 7.4 Gibbs sampling for multivariate and hierarchical models
+
+## Paired sepal measurements
+
+Use all 50 setosa flowers. Under the notes' normal–inverse-Wishart prior, the contrast of population means $D=\mu_{\mathrm{length}}-\mu_{\mathrm{width}}$ has an exact Student distribution. Compare this reference with a Gibbs run that alternates the conditional Gaussian mean and the inverse-Wishart covariance.
+
+```{r flowers-fit,fig.cap="The marginal posterior of the paired sepal contrast, from Gibbs draws and the exact Student density."}
+Y <- as.matrix(subset(iris,Species=="setosa",select=c(Sepal.Length,Sepal.Width)))
+n <- nrow(Y); m0 <- c(5,3.5); k0 <- .2; S0 <- diag(.25,2); nu0 <- 4
+k <- n+k0; m <- (n*colMeans(Y)+k0*m0)/k
+S <- S0+crossprod(scale(Y,scale=FALSE))+n*k0/k*tcrossprod(colMeans(Y)-m0)
+v <- c(1,-1); df <- nu0+n-1
+a <- sum(v*m); sc <- sqrt(drop(crossprod(v,S%*%v))/(k*df))
+print(c(mean=a, lower=a+sc*qt(.025,df), upper=a+sc*qt(.975,df)))
+set.seed(741); covariance <- diag(2); diff_draw <- numeric(6000)
+for (i in seq_along(diff_draw)) {
+  mu <- m + drop(t(chol(covariance/k))%*%rnorm(2))
+  conditional_S <- S+k*tcrossprod(mu-m)
+  covariance <- solve(rWishart(1,nu0+n+1,solve(conditional_S))[,,1])
+  diff_draw[i] <- sum(v*mu)
+}
+hist(diff_draw[-(1:100)],freq=FALSE,breaks=35,col="grey85",border="white",
+     xlab="Population mean length minus width (cm)",main="")
+curve(dt((x-a)/sc,df)/sc,add=TRUE,col="#266380",lwd=2)
+```
+
+## Farley pump failures per thousand operating hours
+
+Table 3 of Gelfand and Smith (1990) gives these ten exposure-adjusted counts. With the slides' hierarchical Gamma priors, a shared rate parameter links the ten pumps. Estimate $P(\lambda_7>\lambda_6\mid y)$ from paired Gibbs states, then integrate out the latent rates for an independent check.
+
+```{r pump-rates,fig.cap="Failure rates from paired posterior draws for pumps 6 and 7. The diagonal marks equal rates."}
+y_pump <- c(5,1,5,14,3,19,1,1,4,22)
+exposure <- c(94.320,15.720,62.880,125.760,5.240,31.440,1.048,1.048,2.096,10.480)
+set.seed(742); beta <- 1; pair <- matrix(NA_real_,17000,2)
+for(i in seq_len(nrow(pair))) {
+  lambda <- rgamma(10,1+y_pump,rate=beta+exposure)
+  beta <- rgamma(1,13,rate=2+sum(lambda))
+  pair[i,] <- lambda[6:7]
+}
+pair <- pair[-(1:1000),]
+fit_p <- BayesComp::batch_precision(as.numeric(pair[,2]>pair[,1]),100)
+bg <- seq(.001,15,by=.002)
+logmass <- 12*log(bg)-2*bg
+for(j in 1:10) logmass <- logmass-(1+y_pump[j])*log(bg+exposure[j])
+w <- exp(logmass-max(logmass)); w <- w/sum(w)
+r6 <- bg+exposure[6]; r7 <- bg+exposure[7]
+ref <- sum(w*pbeta(r7/(r6+r7),1+y_pump[7],1+y_pump[6],lower.tail=FALSE))
+print(c(fit_p[c("mean","mcse")],quadrature=ref))
+stopifnot(abs(ref-.542)<.002)
+plot(pair[seq(1,16000,by=8),],pch=16,cex=.5,col=adjustcolor("#266380",.35),
+     xlab="Pump 6 rate",ylab="Pump 7 rate")
+abline(0,1,lty=2)
+```
+
+One failure over 1,048 hours gives a much less precise rate than 19 over 31,440 hours. The probability near one half reflects the remaining uncertainty.
 
 ## Levels of replication and joint updating
 
@@ -261,6 +396,46 @@ H,5,1,17,0.169411764705882,11.3656941176471
 ')
 ```
 
+### Worked fit for the eight observed schools
+
+Update the scalar or conditionally independent blocks in the lecture order. Within each draw, integrate new-class and pupil variation analytically. Predict at each observed school and average their eight probabilities with equal weights.
+
+```{r star-gibbs-fit,fig.cap="Posterior predictive contrast for a score above 525 in a new class at an observed school."}
+star_fit <- function(dat,keep=16000,warm=1500) {
+  school <- as.integer(factor(dat$school)); small <- dat$small; J <- nrow(dat); K <- max(school)
+  nj <- dat$n; group_size <- tabulate(school,K)
+  mu <- numeric(K); eta <- beta <- 0; s2 <- 1; vc <- .18; vs <- .5
+  out <- numeric(keep)
+  for(i in seq_len(keep+warm)) {
+    v <- 1/(nj/s2+1/vc)
+    theta <- rnorm(J,v*(nj*dat$mean/s2+(mu[school]+small*beta)/vc),sqrt(v))
+    v <- 1/(group_size/vc+1/vs)
+    group_sum <- as.vector(rowsum(theta-small*beta,school))
+    mu <- rnorm(K,v*(group_sum/vc+eta/vs),sqrt(v))
+    v <- 1/(1+K/vs); eta <- rnorm(1,v*sum(mu)/vs,sqrt(v))
+    v <- 1/(1+sum(small^2)/vc); beta <- rnorm(1,v*sum(small*(theta-mu[school]))/vc,sqrt(v))
+    s2 <- 1/rgamma(1,3+sum(nj)/2,rate=2+sum(dat$within_ss+nj*(dat$mean-theta)^2)/2)
+    vc <- 1/rgamma(1,3+J/2,rate=.18+sum((theta-mu[school]-small*beta)^2)/2)
+    vs <- 1/rgamma(1,3+K/2,rate=.5+sum((mu-eta)^2)/2)
+    if(i>warm) {
+      scale <- sqrt(s2+vc)
+      out[i-warm] <- mean(pnorm((mu+beta-.5)/scale)-pnorm((mu-.5)/scale))
+    }
+  }
+  out
+}
+set.seed(743); contrast <- star_fit(star)
+print(100 * c(BayesComp::batch_precision(contrast,200)[c("mean","mcse")],
+              quantile(contrast,c(.025,.975))))
+hist(100*contrast,breaks=35,col="grey85",border="white",
+     xlab="Small minus regular (percentage points)",main="")
+abline(v=c(0,100*mean(contrast)),lty=1:2,col=c("#555555","#A64C28"))
+```
+
+The lecture's longer fit gives a mean of 5.8 percentage points and a central 95% interval from −2.3 to 13.7. The mean averages over these eight schools. An entirely new school requires integration over its school effect as well.
+
+### Further investigations
+
 1. **Predict at two levels.** For a class of fixed type $t$, derive the
    conditional predictive distributions of a pupil score in a new
    classroom at an observed school and of a pupil score in a new classroom
@@ -285,7 +460,7 @@ H,5,1,17,0.169411764705882,11.3656941176471
    $\tau_s^2/(\sigma^2+\tau_c^2+\tau_s^2)$. Use the four starts and
    warm-up rule under *Mixing checks* in Section 7.4.3. Give each design
    the same elapsed sampling budget after warm-up. Keep MCSE batches
-   within chains (Section 8.4.3). Report elapsed time, retained draws,
+   within chains (Section 11.4). Report elapsed time, retained draws,
    the estimated mean, and its MCSE for each design.
 5. **Change the school-variance prior.** Change only the prior on
    $\tau_s^2$ to $\operatorname{InvGamma}(3,1)$. Use one of the samplers

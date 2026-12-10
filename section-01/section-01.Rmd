@@ -25,16 +25,15 @@ notes_figure <- function(file) {
 Work through the examples in order. Section numbers follow the STA5001
 lecture notes, which develop the models and algorithms used here. Open
 `section-01.Rmd` in RStudio and choose **Knit** to reproduce the outputs.
-Install BayesComp with `remotes::install_github("sj156/BayesComp", subdir = "BayesComp")`
-to use the lecture-note figures included in this section.
+From the repository root, run `R CMD INSTALL BayesComp` in a terminal to install the matching package and figures.
 
-# Section 1.1 — Updating, evidence, and prediction
+# Section 1.1 — Bayesian Estimation Under Uncertainty
 
 **Concept.** Bayes' rule reweights prior probabilities by the likelihood. The
 normalizing constant is the probability of the observed sequence under
 the whole model. Prediction then averages over the posterior.
 
-**Example.** Choose one of two coins with equal prior probability. The two coins
+**Example.** Assign the low-bias coin prior probability 4/5 and the high-bias coin 1/5. The two coins
 have head probabilities 1/4 and 3/4. Observe two heads followed by a tail.
 
 The code computes the likelihood of the ordered sequence for each coin,
@@ -43,7 +42,7 @@ the posterior weights to predict the next toss.
 
 ```{r s11-two-coins}
 coin_values <- c(1/4, 3/4)
-coin_prior <- c(1/2, 1/2)
+coin_prior <- c(4/5, 1/5)
 coin_data <- c(1,1,0)
 coin_likelihood <- coin_values^sum(coin_data) *
   (1-coin_values)^(length(coin_data)-sum(coin_data))
@@ -54,9 +53,9 @@ knitr::kable(data.frame(theta=coin_values, prior=coin_prior,
                        likelihood=coin_likelihood, posterior=coin_posterior))
 coin_prediction <- sum(coin_values * coin_posterior)
 c(evidence=coin_evidence, next_head=coin_prediction)
-stopifnot(abs(coin_evidence-3/32)<1e-12,
-          max(abs(coin_posterior-c(1/4,3/4)))<1e-12,
-          abs(coin_prediction-5/8)<1e-12)
+stopifnot(abs(coin_evidence-21/320)<1e-12,
+          max(abs(coin_posterior-c(4/7,3/7)))<1e-12,
+          abs(coin_prediction-13/28)<1e-12)
 ```
 
 ```{r s11-coin-weights}
@@ -68,12 +67,11 @@ legend("topleft", c("Prior", "Posterior"),
        fill = c("grey70", "#0072B2"), bty = "n")
 ```
 
-A posterior probability of `3/4` for the high-bias coin is different from
-the predictive probability `5/8` of the next head. **Extension:** change
-its prior probability to `1/5`; verify that the data still favor it even
-though it remains less probable after updating.
+The posterior weight on the high-bias coin is 3/7. Mixing both head probabilities
+gives a next-head probability of 13/28. **Extension.** Repeat under equal prior
+weights. The high-bias posterior then rises to 3/4 and the prediction to 5/8.
 
-# Section 1.2 — Prior strength and predictive uncertainty
+# Section 1.2 — Statistical Consequences of Bayesian Modeling
 
 **Concept.** Two Beta priors can have the same mean and different strengths.
 Their total shape parameters determine how much weight the sample
@@ -110,7 +108,26 @@ calculations cannot repair an unrepresentative sample. **Extension:**
 compare with priors `Beta(1,99)` and `Beta(1,999)` and explain why that
 comparison changes both location and strength.
 
-# Section 1.3 — Independent Monte Carlo and predictive replication
+## One test result, two decisions
+
+A teaching example has prevalence 1%, sensitivity 95% and specificity 95%.
+For a positive test, compare two actions. A false positive costs one unit and a
+false negative costs $r$ units. Correct actions have zero loss.
+
+```{r s12-decision}
+probability <- .01*.95/(.01*.95 + .99*.05)
+cost_ratio <- c(1, 10)
+treat_risk <- 1 - probability
+withhold_risk <- cost_ratio * probability
+knitr::kable(data.frame(false_negative_cost=cost_ratio, disease_probability=probability,
+                        risk_treat=treat_risk, risk_withhold=withhold_risk,
+                        action=ifelse(treat_risk <= withhold_risk, "Treat", "Withhold")),
+             digits=3)
+```
+
+The threshold is $1/(1+r)$. Changing the relative loss changes the action at the same posterior probability.
+
+# Section 1.3 — Strategies for Bayesian Computation
 
 **Concept.** Independent posterior draws turn posterior expectations into
 sample averages. The Monte Carlo standard error measures the precision
@@ -143,6 +160,68 @@ quantile(s13_theta,c(.025,.975),type=1)
 qbeta(c(.025,.975),8,4)
 ```
 
+## Seven successes under a normal prior on the log odds
+
+Keep the same ten trials. The slides now specify $\eta=\log\{\theta/(1-\theta)\}\sim N(0,1)$.
+The posterior density in $\eta$ is proportional to the binomial likelihood times
+the normal density. Compute $P(\eta>0\mid x)$ under this prior, then compare
+three numerical methods with an adaptive integration benchmark.
+
+```{r s13-quadrature-comparison, fig.cap="Rectangles approximate posterior mass on the log-odds scale. The shaded rectangles contribute to the upper tail. All sums cover [-8,8].", fig.height=3.3}
+loglik <- function(z) dbinom(7, 10, plogis(z), log=TRUE)
+kernel <- function(z) exp(loglik(z) + dnorm(z, log=TRUE))
+normalizer <- integrate(kernel, -Inf, Inf, rel.tol=1e-10)$value
+reference <- integrate(kernel, 0, Inf, rel.tol=1e-10)$value / normalizer
+widths <- c(1, .5, .25)
+par(mfrow=c(1,3), mar=c(4,2,2,1))
+midpoint <- vapply(widths, function(h) {
+  z <- seq(-8+h/2, 8-h/2, by=h)
+  area <- h * kernel(z)
+  plot(c(-2,3), c(0,1.1*max(kernel(z))), type="n", xlab="Log odds",
+       ylab="", yaxt="n", main=paste("Width", h))
+  rect(z-h/2, 0, z+h/2, kernel(z),
+       col=ifelse(z>0,"#9ECFC3","grey85"), border="white")
+  curve(kernel(x), add=TRUE, n=301, lwd=2)
+  abline(v=0, lty=3)
+  sum(area[z>0])/sum(area)
+}, numeric(1))
+knitr::kable(data.frame(width=widths, tail=midpoint,
+                        error=midpoint-reference), digits=5)
+```
+
+**Rejection sampling.** Propose from the prior. Divide the likelihood at the
+proposal by its maximum at $\theta=0.7$ to obtain the acceptance probability.
+Keep 4,000 independent accepted values.
+
+```{r s13-rejection-laplace}
+set.seed(1307)
+accepted <- numeric()
+log_bound <- dbinom(7, 10, .7, log=TRUE)
+while (length(accepted) < 4000) {
+  proposal <- rnorm(4000)
+  keep <- log(runif(4000)) <= loglik(proposal) - log_bound
+  accepted <- c(accepted, proposal[keep])
+}
+estimate <- mean(accepted[1:4000] > 0)
+mcse <- sqrt(estimate*(1-estimate)/4000)
+mode_eta <- uniroot(function(z) 7-10*plogis(z)-z, c(-8,8))$root
+mode_prob <- plogis(mode_eta)
+precision <- 1+10*mode_prob*(1-mode_prob)
+normal_tail <- pnorm(mode_eta*sqrt(precision))
+c(adaptive=reference, rejection=estimate, MCSE=mcse, gaussian=normal_tail)
+stopifnot(abs(reference-.8636)<.0001, abs(normal_tail-.8551)<.0001,
+          abs(estimate-reference)<5*mcse)
+```
+
+The midpoint estimates converge toward 0.8636. More accepted draws reduce
+simulation error. The Gaussian tail stays near 0.8551 because local curvature
+fixes the fitted shape. The earlier exact tail, 0.8867, belongs to the uniform
+prior on $\theta$.
+
+## Prediction for five future trials
+
+Return to the uniform prior and its Beta(8,4) posterior.
+
 Use one parameter draw for each entire five-trial dataset. Redrawing a
 parameter for each individual trial would define a different predictive
 joint distribution.
@@ -174,7 +253,33 @@ variance. **Extension:** estimate the probability of five successes and
 its MCSE, checking against `33/182`. Then use independent parameter draws
 within each five-trial dataset and compare with `(2/3)^5`.
 
-# Section 1.4 — Marginal and conditional comparisons
+## Check the dispersion of a replicated dataset
+
+The slides give ten counts and a shape–rate Gamma(1,1) prior for their shared Poisson rate.
+Draw one rate per replicate, generate ten counts, and compare the sample
+variance-to-mean ratio with its observed value. Assign zero to all-zero replications.
+
+```{r s13-dispersion, fig.cap="Reference distribution of the dispersion ratio under the fitted common-rate model. The vertical line marks the observed ratio."}
+counts <- c(0,0,0,1,1,1,2,2,5,8)
+observed <- var(counts)/mean(counts)
+set.seed(1310)
+rates <- rgamma(20000, shape=1+sum(counts), rate=1+length(counts))
+replicated <- matrix(rpois(length(rates)*10, rates), ncol=10)
+rep_mean <- rowMeans(replicated)
+rep_var <- rowSums((replicated-rep_mean)^2)/9
+dispersion <- ifelse(rep_mean>0, rep_var/rep_mean, 0)
+hist(dispersion, breaks=45, col="grey80", border="white", xlab="Variance / mean",
+     main="Ten-count posterior replications", xlim=range(dispersion, observed))
+abline(v=observed, col="#D55E00", lwd=2)
+c(observed=observed, exceedances=sum(dispersion>=observed),
+  replications=length(rates), tail=mean(dispersion>=observed))
+stopifnot(abs(observed-10/3)<1e-12)
+```
+
+The observed dispersion falls far into the predictive tail. Heterogeneous rates
+and dependence are two mechanisms worth investigating.
+
+# Section 1.4 — Foundational Principles of the Bayesian Paradigm
 
 **Concept.** When groups have different mixes of departments, their overall
 rates weight the department-specific rates differently. The overall
@@ -209,5 +314,27 @@ legend("topright", c("Group 1", "Group 0"), fill = c("#0072B2", "#D55E00"),
 The reversal arises from different department weights. Neither calculation
 alone identifies a causal effect. **Extension:** standardize both groups
 to department weights `(0.5,0.5)` and interpret the resulting comparison.
+
+## Does a different stopping rule change the posterior?
+
+Compare three successes in four fixed trials with stopping at the third success
+after one failure. Under the stopping rule, the final trial must be a success.
+The first experiment permits four arrangements and the second permits three.
+
+```{r s14-likelihood-principle}
+theta <- seq(.001,.999,length.out=200)
+fixed <- function(p) dbinom(3,4,p)
+stopped <- function(p) dnbinom(1,size=3,prob=p)
+evidence_fixed <- integrate(fixed,0,1)$value
+evidence_stopped <- integrate(stopped,0,1)$value
+stopifnot(max(abs(fixed(theta)/stopped(theta)-4/3))<1e-12,
+          max(abs(fixed(theta)/evidence_fixed-dbeta(theta,4,2)))<1e-12,
+          max(abs(stopped(theta)/evidence_stopped-dbeta(theta,4,2)))<1e-12)
+c(fixed_evidence=evidence_fixed, stopping_evidence=evidence_stopped,
+  posterior_mean=4/6)
+```
+
+A uniform prior yields Beta(4,2) in both cases. The experiment-specific
+multipliers cancel upon normalization.
 
 R `r getRversion()` · BayesComp `r utils::packageVersion('BayesComp')`

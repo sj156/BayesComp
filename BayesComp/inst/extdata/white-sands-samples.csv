@@ -1,0 +1,5 @@
+layer,material,sample,lab_id,elevation_m,age14c,sd14c
+shallow,seed,22WHSA1-18.1n,USGS-2074,1196.52,20160,100
+shallow,pollen,22WHSA1-18.1nn,USGS-2331,1196.52,18830,180
+deep,seed,22WHSA1-18.1r,USGS-2076,1196.26,20640,110
+deep,pollen,22WHSA1-18.1rr,USGS-2332,1196.26,19520,200
