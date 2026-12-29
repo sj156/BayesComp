@@ -468,4 +468,240 @@ The lecture's longer fit gives a mean of 5.8 percentage points and a central 95%
    share under the two priors. Use independent runs and assess the
    estimated differences relative to their MCSEs.
 
+# Worked example — Two regression lines for morning bike demand {#practice-07}
+
+## A Gibbs sweep for a regression mixture {#hw08-q1}
+
+*Fall 2026 · HW 8, Q1*
+
+The pump and school models have known groups. Here we observe temperature
+and rentals, but the group for each morning is unknown. Let $X$ have
+rows $\mathbf x_i^\top=(1,x_i)$ and let $\omega_1=\omega$,
+$\omega_2=1-\omega$. Conditional on the parameters, labels are independent
+with these probabilities. Conditional on labels, responses are independent
+with density $f_{ik}=N(y_i;\mathbf x_i^\top\beta_k,\sigma_k^2)$ for label
+$k$. The five priors are independent,
+$$
+\omega\sim\mathrm{Beta}(1,1),\quad \beta_k\sim N_2(0,4I_2),\quad
+\sigma_k^2\sim\mathrm{InvGam}(2,0.5),\quad k=1,2.
+$$
+The joint density is
+$$
+p(\omega)\prod_{k=1}^2p(\beta_k)p(\sigma_k^2)
+\prod_{i=1}^n \omega_{z_i}f_{i,z_i}.
+$$
+Summing over one label gives $\omega f_{i1}+(1-\omega)f_{i2}$. Keeping
+the labels instead gives four simple conditional updates.
+
+1. **Labels.** For observation $i$, the only factor involving $z_i=k$
+   is $\omega_k f_{ik}$. Dividing by their sum over $k$ normalizes the
+   two probabilities. In the code `plogis(a-b)` turns the difference of
+   log weights into the first probability. The normal SD factors matter.
+2. **Mixing weight.** With $n_k$ current labels in group $k$, the kernel
+   $\omega^{n_1}(1-\omega)^{n_2}$ gives $\mathrm{Beta}(1+n_1,1+n_2)$.
+3. **Coefficients.** For design $X_k$ and outcomes $y_k$ in group $k$,
+   the log kernel is $-\beta_k^\top P_k\beta_k/2+\beta_k^\top h_k$ with
+   $P_k=I_2/4+X_k^\top X_k/\sigma_k^2$ and $h_k=X_k^\top y_k/\sigma_k^2$.
+   Completing the square gives $N_2(P_k^{-1}h_k,P_k^{-1})$. For
+   $P_k=R^\top R$, solving $R u=e$ with standard normal $e$ gives
+   the right covariance for the noise.
+4. **Variances.** At the new coefficients set $S_k=\|y_k-X_k\beta_k\|^2$.
+   For $v=\sigma_k^2$ the kernel is $v^{-3-n_k/2}\exp[-(0.5+S_k/2)/v]$.
+   This is inverse-gamma with shape $2+n_k/2$ and scale $0.5+S_k/2$.
+   Its reciprocal has a Gamma law with that shape and **rate**.
+   When a component is empty, its cross-products and residual sum vanish,
+   so both updates reduce to their priors.
+
+```{r hw08-sampler}
+mix_chain <- function(X, y, random_start, steps = 8000L, burn = 3000L) {
+  n <- length(y)
+  z <- if (random_start) sample.int(2, n, TRUE) else 1L + (y > median(y))
+  w <- .5
+  v <- c(1, 1)
+  block <- function(k) {
+    i <- z == k
+    A <- X[i, , drop = FALSE]
+    P <- diag(.25, 2) + crossprod(A)/v[k]
+    h <- crossprod(A, y[i])/v[k]
+    list(m = drop(solve(P, h)), R = chol(P))
+  }
+  B <- sapply(1:2, function(k) block(k)$m)
+  draws <- matrix(NA_real_, steps-burn, 7,
+    dimnames = list(NULL, c("w", "a1", "b1", "a2", "b2", "var1", "var2")))
+  for (t in seq_len(steps)) {
+    mu <- X %*% B
+    a <- log(w) + dnorm(y, mu[, 1], sqrt(v[1]), log = TRUE)
+    b <- log1p(-w) + dnorm(y, mu[, 2], sqrt(v[2]), log = TRUE)
+    z <- 1L + (runif(n) > plogis(a-b))
+    nk <- tabulate(z, 2)
+    w <- rbeta(1, 1 + nk[1], 1 + nk[2])
+    for (k in 1:2) {
+      g <- block(k)
+      B[, k] <- g$m + backsolve(g$R, rnorm(2))
+    }
+    mu <- X %*% B
+    for (k in 1:2) {
+      i <- z == k
+      rss <- sum((y[i] - mu[i, k])^2)
+      v[k] <- 1/rgamma(1, 2 + nk[k]/2, rate = .5 + rss/2)
+    }
+    if (t > burn) draws[t-burn, ] <- c(w, B, v)
+  }
+  draws
+}
+```
+
+The first chain starts at a median split, the second with random fair
+labels. Both set $v_k=1$, $\omega=1/2$ and start at the conditional
+coefficient means. Each matrix column of `B` contains an intercept and
+slope. We keep the last 5,000 of 8,000 complete sweeps per chain.
+
+## Recovering two known lines {#hw08-q2}
+
+*Fall 2026 · HW 8, Q2*
+
+The labels can exchange names without changing the likelihood or prior.
+We relabel **copies after sampling**, putting the lower intercept first.
+The mixing probability and variance must travel with their line.
+This ordering describes the lines at $x=0$ even when they cross elsewhere.
+
+```{r hw08-screen}
+mix_order <- function(d) {
+  swap <- d[, "a1"] > d[, "a2"]
+  d[swap, ] <- d[swap, c(1, 4, 5, 2, 3, 7, 6), drop = FALSE]
+  d[swap, 1] <- 1 - d[swap, 1]
+  d
+}
+mix_fit <- function(X, y) {
+  raw <- lapply(c(FALSE, TRUE), function(init) mix_chain(X, y, init))
+  chains <- lapply(raw, mix_order)
+  checks <- t(sapply(colnames(chains[[1]]), function(nm) {
+    A <- cbind(chains[[1]][, nm], chains[[2]][, nm])
+    c(chain1 = mean(A[, 1]), chain2 = mean(A[, 2]),
+      Rhat = posterior::rhat(A), bulk = posterior::ess_bulk(A))
+  }))
+  ok <- all(is.finite(checks)) && max(checks[, "Rhat"]) < 1.01 &&
+    min(checks[, "bulk"]) >= 400
+  list(chains = chains, check = checks, ok = ok)
+}
+set.seed(500108)
+sim_X <- cbind(1, x = runif(200, -2, 2))
+sim_beta <- rbind(c(-1, .6), c(1, -.3))
+sim_z <- sample.int(2, 200, replace = TRUE, prob = c(.4, .6))
+sim_mu <- rowSums(sim_X * sim_beta[sim_z, ])
+sim_y <- rnorm(200, sim_mu, c(.35, .45)[sim_z])
+sim_mix <- mix_fit(sim_X, sim_y)
+mix_table <- function(fit) {
+  tab <- fit$check
+  tab[, "bulk"] <- round(tab[, "bulk"])
+  knitr::kable(tab, digits = 4)
+}
+mix_table(sim_mix)
+```
+
+The table preserves chain identity. Each rank-normalized split
+$\widehat R$ and bulk effective sample size uses a 5,000 by 2 matrix.
+We inspect the intercept gap before combining results. The generating
+labels were used only to create the observations.
+
+```{r hw08-line-check, fig.width=8.5, fig.height=4, fig.cap=paste0("Recovery and agreement after relabeling. Maximum R-hat ", round(max(sim_mix$check[,3]),4), ", minimum bulk ESS ", round(min(sim_mix$check[,4])), ".")}
+mix_col <- c("#18647F", "#B15129")
+mix_lines <- function(b) {
+  abline(b[2], b[3], col = mix_col[1], lwd = 2)
+  abline(b[4], b[5], col = mix_col[2], lwd = 2)
+}
+sim_gap <- sapply(sim_mix$chains, function(A) A[, "a2"] - A[, "a1"])
+mix_old <- par(mfrow = c(1, 2), mar = c(4, 4, 2, 1))
+plot(sim_X[,2], sim_y, pch = 16, col = "#56697170",
+     xlab = "Predictor", ylab = "Response", main = "Known and fitted lines")
+for (k in 1:2) abline(sim_beta[k, 1], sim_beta[k, 2], lty = 2, lwd = 2)
+if (sim_mix$ok) mix_lines(rowMeans(sim_mix$check[, 1:2])) else
+  for (A in sim_mix$chains) mix_lines(colMeans(A))
+legend("bottomright", c("Generating", "Fitted"), lty = c(2,1),
+       col = c("black", mix_col[1]), bty = "n", cex = .85)
+matplot(3001:8000, sim_gap, type = "l", lty = 1, col = adjustcolor(mix_col,.65),
+        ylim = c(min(sim_gap), max(sim_gap) + .2 * diff(range(sim_gap))),
+        xlab = "Sweep", ylab = "Intercept gap", main = "Retained draws")
+abline(h = 2, lty = 2)
+legend("top", c("Chain 1", "Chain 2"), horiz = TRUE, lty = 1, col = mix_col, bty = "n")
+par(mix_old)
+```
+
+The gap traces overlap near the generating gap of 2. The largest
+$\widehat R$ is below 1.01 and the smallest bulk ESS exceeds 400, so
+we average the two equal-length chains. The fitted lines have intercepts
+$-1.053$ and $0.890$ and slopes $0.602$ and $-0.242$. The second line is
+a little flatter than its generating slope of $-0.3$. Deviations from the dashed lines also reflect the
+noise in a single sample of 200. The fitted lines need not coincide
+with the generating lines, particularly near their intersection.
+
+## How often does the model predict a quiet morning? {#hw08-q3}
+
+*Fall 2026 · HW 8, Q3*
+
+We use all 363 recorded mornings at 08:00 in 2011 from the
+[UCI Bike Sharing data](https://doi.org/10.24432/C5W894), selected by
+`yr == 0` and `hr == 8`. The predictor is standardized temperature,
+and the response is standardized $\log(1+\mathrm{count})$. We keep
+the original sample means and SDs fixed for replication.
+
+```{r hw08-bike-fit}
+bike <- read.csv(system.file("extdata", "bike_mornings.csv",
+                             package = "BayesComp", mustWork = TRUE))
+bike_log <- log1p(bike$cnt)
+bike_X <- cbind(1, x = as.numeric(scale(bike$temp)))
+bike_y <- as.numeric(scale(bike_log))
+bike_cut <- (log(101)-mean(bike_log))/sd(bike_log)
+stopifnot(nrow(bike_X) == 363L, all((bike_y < bike_cut) == (bike$cnt < 100)))
+bike_mix <- mix_fit(bike_X, bike_y)
+mix_table(bike_mix)
+```
+
+For each of 100 evenly spaced draws from each chain, a replicate shares
+one set of parameters across all 363 mornings. We redraw every label and
+response. The event is a continuous replicated response below the
+standardized cutoff for 100 rentals. Rounding back to counts would move
+that cutoff.
+
+```{r hw08-bike-check, fig.width=8.5, fig.height=4, fig.cap="Observed temperatures stay fixed. On the right the vertical line marks the observed fraction below 100 rentals."}
+bike_rep <- function(d) {
+  k <- 1L + (runif(nrow(bike_X)) > d[1])
+  mu <- d[c(2,4)][k] + bike_X[,2]*d[c(3,5)][k]
+  mean(rnorm(length(k), mu, sqrt(d[c(6,7)][k])) < bike_cut)
+}
+bike_frac <- sapply(bike_mix$chains, function(A) {
+  idx <- round(seq(1, nrow(A), length.out = 100))
+  apply(A[idx, ], 1, bike_rep)
+})
+bike_obs <- mean(bike$cnt < 100)
+bike_old <- par(mfrow = c(1, 2), mar = c(4, 4, 2, 1))
+plot(bike_X[,2], bike_y, pch = 16, col = "#53697965", xlab = "Standardized temperature",
+     ylab = "Standardized log rentals", main = "Morning demand")
+if (bike_mix$ok) mix_lines(rowMeans(bike_mix$check[, 1:2])) else
+  for (A in bike_mix$chains) mix_lines(colMeans(A))
+abline(h = bike_cut, lty = 3)
+hist(as.vector(bike_frac), breaks = 15, col = "#A6CEDB", border = "white",
+     xlim = range(bike_frac, bike_obs), xlab = "Fraction below 100 rentals",
+     main = "200 replicated datasets")
+abline(v = bike_obs, col = "#B15129", lwd = 3)
+par(bike_old)
+round(c(observed = bike_obs, quantile(bike_frac, c(.025, .5, .975))), 3)
+```
+
+The two bike chains also pass the screening checks. They help detect problems
+without proving convergence. At average temperature the two estimated centers are
+`r round(mean(bike_mix$check["a1", 1:2]),2)` and
+`r round(mean(bike_mix$check["a2", 1:2]),2)` sample SDs from the overall
+mean on the log scale. The observed quiet-morning fraction is
+`r round(bike_obs,3)`. In `r sum(bike_frac >= bike_obs)` of 200 replicates
+the fraction is at least this large. The observed fraction lies close
+to the predictive median, so this check raises little concern about the
+overall frequency of quiet mornings. These lines describe demand
+patterns. A temperature-only mixture with constant weights omits the
+working-day schedule and dependence between nearby mornings.
+
+---
+
+[Worked example index](../practice.html)
+
 Rendered with R `r getRversion()` and BayesComp `r packageVersion("BayesComp")`.

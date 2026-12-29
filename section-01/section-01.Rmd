@@ -71,6 +71,50 @@ The posterior weight on the high-bias coin is 3/7. Mixing both head probabilitie
 gives a next-head probability of 13/28. **Extension.** Repeat under equal prior
 weights. The high-bias posterior then rises to 3/4 and the prediction to 5/8.
 
+## Worked example — Filtering the two-coin experiment {#practice-01}
+
+### Which coin produced HHT? {#hw01-q1}
+
+*Fall 2026 · HW 1, Q1*
+
+The high-bias coin A has prior mass $0.2$ and head probability $0.75$.
+For B these numbers are $0.8$ and $0.25$. The two joint probabilities
+of the **ordered** sequence HHT and its coin are $9/320$ and $12/320$.
+Normalizing gives $P(A\mid\mathrm{HHT})=3/7$. The fourth toss has head
+probability $(3/7)(3/4)+(4/7)(1/4)=13/28$.
+
+The simulation below uses a row for an experiment. All four entries in
+that row use the same coin. We compare the two conditional frequencies
+with the calculations above.
+
+```{r hw01-filter, fig.height=3.4, fig.cap="The selected rows estimate two different conditional probabilities. Open circles show the exact answers."}
+set.seed(500101)
+coin_id <- sample(c("A", "B"), 100000, TRUE, prob = c(.2, .8))
+head_p <- ifelse(coin_id == "A", .75, .25)
+toss <- replicate(4, rbinom(length(head_p), 1, head_p))
+hht <- toss[, 1] == 1 & toss[, 2] == 1 & toss[, 3] == 0
+coin_est <- c(mean(coin_id[hht] == "A"), mean(toss[hht, 4]))
+coin_exact <- c(3/7, 13/28)
+c(retained = sum(hht), expected = length(hht) * 21/320)
+knitr::kable(data.frame(event = c("Coin A", "Fourth toss H"),
+                        simulated = coin_est, exact = coin_exact), digits = 4)
+coin_trace <- cbind(coin_id[hht] == "A", toss[hht, 4])
+coin_trace <- apply(coin_trace, 2, cumsum) / seq_len(sum(hht))
+sel <- 100:sum(hht)
+matplot(sel, coin_trace[sel, ], type = "l", lty = 1:2,
+        col = c("#18647F", "#AC482B"), ylim = range(coin_trace[sel, ], coin_exact),
+        xlab = "Experiments retained", ylab = "Running fraction")
+points(rep(sum(hht), 2), coin_exact, pch = 1, cex = 1.4)
+legend("bottomright", c("Coin A", "Fourth toss H"), col = c("#18647F", "#AC482B"),
+       lty = 1:2, bty = "n")
+```
+
+Filtering estimates a conditional probability because the numerator
+counts the joint event and the denominator counts HHT. Only
+`r sum(hht)` rows inform these estimates. If we reselected the coin at
+every toss, HHT would give no information about the fourth coin and the
+prediction would stay at $0.2(0.75)+0.8(0.25)=0.35$.
+
 # Section 1.2 — Statistical Consequences of Bayesian Modeling
 
 **Concept.** Two Beta priors can have the same mean and different strengths.
@@ -159,6 +203,114 @@ stopifnot(all(abs(s13_est-s13_exact)<6*s13_mcse))
 quantile(s13_theta,c(.025,.975),type=1)
 qbeta(c(.025,.975),8,4)
 ```
+
+## Worked examples — Precision of a simulated average
+
+### Does a longer run always get closer? {#hw01-q2}
+
+*Fall 2026 · HW 1, Q2*
+
+With $U$ uniform on $(0,1)$ the density equals one, so
+$E(e^U)=\int_0^1 e^u\,du=e-1$. The summands are bounded by $e$.
+The strong law therefore gives almost sure convergence of their average.
+We follow three independent paths to see what convergence looks like.
+
+```{r hw01-paths, fig.height=3.6, fig.cap="Each line reuses its own previous draws. The dashed horizontal line is the integral."}
+set.seed(5001012)
+int_truth <- exp(1) - 1
+int_n <- 1:10000
+int_paths <- replicate(3, cumsum(exp(runif(10000))) / int_n)
+int_col <- c("#18647F", "#AC482B", "#4F7A40")
+matplot(int_n, int_paths, log = "x", type = "l", col = int_col, lty = 1:3,
+        xlab = "Draws (log scale)", ylab = "Running average")
+abline(h = int_truth, lty = 2)
+legend("topright", paste("Run", 1:3), col = int_col, lty = 1:3, bty = "n")
+int_at <- c(100, 1000, 10000)
+knitr::kable(data.frame(N = int_at, int_paths[int_at, ]),
+             col.names = c("N", "Run 1", "Run 2", "Run 3"), digits = 5)
+```
+
+On the first path, the absolute error increased on
+`r sum(diff(abs(int_paths[,1] - int_truth)) > 0)` of the 9,999 steps.
+A new summand can move the average away from the target even when
+the long-run trend is clear.
+
+### How variable is a Monte Carlo estimate? {#hw01-q3}
+
+*Fall 2026 · HW 1, Q3*
+
+Here the sampling variance of an average is exactly
+$[(e^2-1)/2-(e-1)^2]/N$, since the first term in brackets is $E(e^{2U})$.
+An independent repetition gives one new estimate and its own standard
+error $s/\sqrt N$, with $s$ the sample SD within that run.
+
+```{r hw01-coverage, fig.height=3.4, fig.width=8, fig.cap="Across 1,000 independent runs, the distribution narrows with the sample size. Curves use the theoretical standard errors."}
+int_sizes <- c(100L, 400L, 1600L)
+int_se <- sqrt(((exp(2)-1)/2 - int_truth^2) / int_sizes)
+int_reps <- lapply(int_sizes, function(n) replicate(1000, {
+  y <- exp(runif(n))
+  c(estimate = mean(y), se = sd(y)/sqrt(n))
+}))
+int_est <- sapply(int_reps, function(a) a[1, ])
+knitr::kable(data.frame(N = int_sizes, mean = colMeans(int_est),
+                        empirical_SD = apply(int_est, 2, sd),
+                        exact_SE = int_se), digits = 5)
+int_cover <- mean(abs(int_est[, 3] - int_truth) <= 2 * int_reps[[3]][2, ])
+int_old <- par(mfrow = c(1, 2), mar = c(4, 4, 2, 1))
+for (j in c(1, 3)) {
+  h_int <- hist(int_est[, j], breaks = 25, plot = FALSE)
+  peak <- max(h_int$density, dnorm(int_truth, int_truth, int_se[j]))
+  plot(h_int, freq = FALSE, xlim = range(int_est), ylim = c(0, 1.08*peak),
+       main = paste("N =", int_sizes[j]), xlab = "Estimate", col = "#ABD1DD",
+       border = "white")
+  curve(dnorm(x, int_truth, int_se[j]), add = TRUE, col = "#AC482B", lwd = 2)
+}
+par(int_old)
+```
+
+Quadrupling $N$ halves the standard error. Reducing it tenfold takes
+100 times as many draws. The bell shapes agree with the central limit
+theorem. At $N=1600$, `r round(100 * int_cover, 1)`% of the intervals
+$\widehat I_N\pm2s/\sqrt N$ cover $e-1$. Even at 95% coverage the
+simulation SD of that percentage is about 0.7 percentage points.
+
+### What does a zero count tell us? {#hw01-q4}
+
+*Fall 2026 · HW 1, Q4*
+
+For independent standard normal draws the exceedance count is
+$\mathrm{Binomial}(N,p_a)$ with $p_a=P(Z>a)$. Thus the SD of the
+fraction is $\sqrt{p_a(1-p_a)/N}$ and a zero count has probability
+$(1-p_a)^N$. Sampling the count directly gives exactly the same
+experiment for this statistic.
+
+```{r hw01-rare, fig.height=3.4, fig.cap="The 10% relative-error target requires many more draws at the higher threshold."}
+rare <- expand.grid(a = 2:3, N = c(1000, 10000))
+rare$p <- pnorm(rare$a, lower.tail = FALSE)
+rare_runs <- sapply(seq_len(nrow(rare)), function(j)
+  rbinom(1000, rare$N[j], rare$p[j]) / rare$N[j])
+rare$SE <- with(rare, sqrt(p * (1 - p) / N))
+knitr::kable(data.frame(rare, mean = colMeans(rare_runs),
+  SD = apply(rare_runs, 2, sd), zero = colMeans(rare_runs == 0),
+  exact_zero = (1 - rare$p)^rare$N, relative_SE = rare$SE/rare$p), digits = 6)
+tail_p <- rare$p[1:2]
+need <- ceiling((1 - tail_p) / (.1^2 * tail_p))
+rse <- function(n, p) sqrt((1-p) / (n*p))
+stopifnot(all(rse(need, tail_p) <= .1), all(rse(need-1, tail_p) > .1))
+n_tail <- 10^seq(3, 5.3, length.out = 200)
+matplot(n_tail, sapply(tail_p, function(p) rse(n_tail, p)),
+        type = "l", log = "xy", col = int_col[1:2], lwd = 2,
+        xlab = "Draws (log scale)", ylab = "Relative SE (log scale)")
+abline(h = .1, lty = 3)
+points(need, c(.1, .1), pch = 19, col = int_col[1:2])
+legend("topright", c("a = 2", "a = 3"), col = int_col[1:2], lty = 1:2, bty = "n")
+```
+
+The relative error bound gives $N\ge(1-p_a)/(0.01p_a)$. Rounding up
+requires **`r need[1]`** draws at 2 and **`r need[2]`** at 3.
+For $a=3$ even 1,000 draws miss the event about
+`r round(100*(1-tail_p[2])^1000)`% of the time. A small absolute SE can still be a large fraction of the
+tail probability. Section 6.3 changes the proposal so more draws reach the tail.
 
 ## Seven successes under a normal prior on the log odds
 
@@ -336,5 +488,10 @@ c(fixed_evidence=evidence_fixed, stopping_evidence=evidence_stopped,
 
 A uniform prior yields Beta(4,2) in both cases. The experiment-specific
 multipliers cancel upon normalization.
+
+---
+
+[Worked example index](../practice.html) ·
+[Separate handout — Admissions and conditioning](homework-01.html)
 
 R `r getRversion()` · BayesComp `r utils::packageVersion('BayesComp')`

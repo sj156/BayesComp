@@ -322,6 +322,267 @@ for (j in seq_along(contrast_intervals)) {
 }
 ```
 
+# Worked example — What can living area tell us about house prices? {#practice-04}
+
+The RedPajama analysis held the design fixed. With the Ames housing data
+we can do two different experiments at one design. First generate new
+sets of prices under known error laws. Then fix the actual prices and
+study uncertainty about the living-area coefficient.
+
+## How much does the error law matter for residual variation? {#hw05-q1}
+
+*Fall 2026 · HW 5, Q1*
+
+The [Ames Housing data](https://cran.r-project.org/package=AmesHousing)
+(De Cock, 2011) include 442 single-family sales in 2008 with sale condition
+`Normal` and above-ground living area at most 4,000 square feet. The
+package supplies these rows. Prices are in US dollars and both areas are in
+square feet. Use natural logarithms.
+
+```{r hw05-ames-design}
+hw5_sales <- read.csv(system.file("extdata", "ames_sales.csv",
+                                  package = "BayesComp", mustWork = TRUE))
+hw5_x <- with(hw5_sales, cbind(intercept = 1,
+                              log_area = log(Gr.Liv.Area / 1500),
+                              age_decades = (Yr.Sold - Year.Built) / 10,
+                              log_lot = log(Lot.Area / 10000)))
+hw5_y <- log(hw5_sales$SalePrice / 100000)
+hw5_n <- nrow(hw5_x)
+hw5_p <- ncol(hw5_x)
+stopifnot(hw5_n == 442, hw5_p == 4, all(is.finite(c(hw5_x, hw5_y))),
+          qr(hw5_x)$rank == hw5_p)
+hw5_B <- 2000L
+hw5_seeds <- c(gaussian = 5101L, uniform = 5102L)
+```
+
+Write $Y=X\beta+\varepsilon$ with $p=4$ coefficients including the
+intercept $\beta_0$. The living-area coefficient $\beta_1$ is entry **2**
+in R. Let $Q=(X^\top X)^{-1}$, $\widehat\beta=QX^\top Y$ and
+$\mathrm{SSE}=\|Y-X\widehat\beta\|^2$.
+
+```{r hw05-sale-patterns, fig.height=5.7, fig.cap="Each dot is one 2008 sale. The diagonal names the variables in the corresponding row and column."}
+hw5_pairs <- cbind(log_price = hw5_y, hw5_x[, -1])
+pairs(hw5_pairs, labels = c("Log price", "Log living area", "Age (decades)", "Log lot area"),
+      pch = 16, cex = .55, col = adjustcolor("#266380", .45))
+hw5_qr <- qr(hw5_x)
+hw5_Q <- solve(crossprod(hw5_x))
+hw5_b <- qr.coef(hw5_qr, hw5_y)
+hw5_df <- hw5_n - hw5_p
+hw5_s2 <- sum(qr.resid(hw5_qr, hw5_y)^2) / hw5_df
+c(price_area = cor(hw5_y, hw5_x[, 2]), area_lot = cor(hw5_x[, 2], hw5_x[, 4]),
+  largest_shortfall = min(qr.resid(hw5_qr, hw5_y)) / sqrt(hw5_s2))
+```
+
+Log price rises with log living area (correlation 0.78). Larger homes
+also tend to sit on larger lots (correlation 0.39 between the log areas).
+One sale falls over six residual SDs below its fitted log price, a reason
+to check the Gaussian tail assumption.
+
+### What do the two variance denominators estimate?
+
+Put $H=XQX^\top$ and $P=I-H$. Since $PX=0$ and $P^\top P=P$,
+$\mathrm{SSE}=\varepsilon^\top P\varepsilon$. Independent mean-zero
+errors of common variance $\sigma^2$ have
+$E(\varepsilon\varepsilon^\top)=\sigma^2 I$. Taking the trace gives
+$E(\mathrm{SSE})=\sigma^2\operatorname{tr}(P)=\sigma^2(n-p)$, so
+$$
+E(\mathrm{SSE}/n)=(438/442)\sigma^2,\qquad
+E\{\mathrm{SSE}/(n-p)\}=\sigma^2.
+$$
+
+Calibrate $\beta_*=\widehat\beta(y)$ and
+$\sigma_*^2=\mathrm{SSE}(y)/438$ from this fit. Simulate 2,000 independent
+datasets per law with mean $X\beta_*$. Each column below is a new response
+vector. Reusing the QR decomposition refits every column to the same design.
+
+```{r hw05-error-laws, fig.cap="The two laws have equal variance. The curves show the same chi-square reference with 438 degrees of freedom.", fig.height=3.8}
+hw5_refit <- function(law) {
+  set.seed(hw5_seeds[[law]])
+  count <- hw5_n * hw5_B
+  noise <- switch(law, gaussian = rnorm(count),
+                  uniform = runif(count, -sqrt(3), sqrt(3)))
+  mu <- drop(hw5_x %*% hw5_b)
+  y <- mu + sqrt(hw5_s2) * matrix(noise, nrow = hw5_n)
+  data.frame(sse = colSums(qr.resid(hw5_qr, y)^2),
+             area = qr.coef(hw5_qr, y)[2, ])
+}
+hw5_runs <- lapply(names(hw5_seeds), hw5_refit)
+names(hw5_runs) <- names(hw5_seeds)
+hw5_area_sample <- hw5_runs$gaussian$area
+hw5_scaled <- sapply(hw5_runs, function(run) run$sse / hw5_s2)
+hw5_var_est <- hw5_scaled * hw5_s2 / hw5_df
+knitr::kable(data.frame(target = hw5_s2, mean_estimate = colMeans(hw5_var_est),
+                        MCSE = apply(hw5_var_est, 2, sd) / sqrt(hw5_B),
+                        SD_scaled_SSE = apply(hw5_scaled, 2, sd)), digits = 6)
+hw5_bins <- pretty(range(hw5_scaled), n = 25)
+hw5_hist <- apply(hw5_scaled, 2, function(x) hist(x, breaks = hw5_bins, plot = FALSE))
+hw5_top <- max(sapply(hw5_hist, function(h) max(h$density)))
+par(mfrow = c(1, 2), mar = c(4, 4, 2, 1))
+for (law in names(hw5_hist)) {
+  plot(hw5_hist[[law]], freq = FALSE, main = paste(law, "errors"),
+       xlab = "SSE / generating variance", ylab = "Density",
+       ylim = c(0, 1.1 * hw5_top), col = "grey85", border = "white")
+  curve(dchisq(x, hw5_df), add = TRUE, lwd = 2, col = "#A64C28")
+}
+par(mfrow = c(1, 1))
+```
+
+Both averages are near `r round(hw5_s2, 5)`. Under Gaussian errors an
+orthogonal rotation gives 438 independent squared standard Normals in
+the residual sum, hence SD $\sqrt{876}\approx29.6$ on the plotted scale.
+The uniform errors have the same variance but bounded tails. Their
+standardized fourth moment is $9/5$ versus $3$ for a Normal. The trace
+calculation still applies, while the uniform histogram is narrower.
+
+## What changes when we condition on the observed prices? {#hw05-q2}
+
+*Fall 2026 · HW 5, Q2*
+
+Use $Y\mid\beta,\sigma^2\sim N_n(X\beta,\sigma^2 I_n)$ and the observed
+$y$. Reuse $s^2=\sigma_*^2$ and $\widehat\beta=\beta_*$ from Q1.
+For the proper prior take $\beta\mid\sigma^2\sim N_4(0,100\sigma^2 I_4)$
+and $\sigma^2\sim\operatorname{InvGam}(2,0.04)$, with density proportional
+to $v^{-3}\exp(-0.04/v)$ for $v>0$.
+
+```{r hw05-area-inputs}
+hw5_area <- c(0, 1, 0, 0)
+hw5_prior <- list(m0 = numeric(4), v0 = 100 * diag(4), d0 = 4, s0 = 0.08)
+stopifnot(colnames(hw5_x)[which(hw5_area == 1)] == "log_area")
+```
+
+Use `reg_fit` and `contrast_law` from Section 4.2. For the returned
+$m_n,V_n,d_n,s_n$, the marginal law of $\beta_1$ is
+$t_{d_n}(m_{n,2},\sqrt{s_n V_{n,22}/d_n})$.
+A $t_\nu(m,a)$ has scale $a$ and variance $a^2\nu/(\nu-2)$ for $\nu>2$.
+
+In `reg_fit`, $d_0=4$ and $s_0=0.08$ encode the shape and scale
+$d_0/2$ and $s_0/2$. Completing the square gives
+$V_n=(0.01I_4+X^\top X)^{-1}$, $m_n=V_nX^\top y$,
+$d_n=n+4$ and $s_n=0.08+y^\top y-m_n^\top V_n^{-1}m_n$.
+
+The reference prior $p(\beta,\sigma^2)\propto1/\sigma^2$ gives a proper
+posterior here because the design has full rank, $n>p$ and SSE is positive.
+Write $e=\sqrt{s^2 Q_{22}}$. The sampling pivot
+$(\widehat\beta_1-\beta_1)/e$ and the reference posterior of
+$(\beta_1-\widehat\beta_1)/e$ both have the standard $t_{438}$ law.
+Inverting the pivot or taking posterior quantiles therefore gives the
+same endpoints $\widehat\beta_1\pm e\,t_{438,0.975}$. The reference
+posterior SD is $e\sqrt{438/436}$.
+
+```{r hw05-price-coefficient, fig.cap="Area estimates across repeated Gaussian samples. The sampling and posterior curves nearly coincide at this scale."}
+hw5_fit <- do.call(reg_fit, c(list(x = hw5_x, y = hw5_y), hw5_prior))
+hw5_law <- contrast_law(hw5_fit, hw5_area)
+hw5_se <- sqrt(hw5_s2 * hw5_Q[2, 2])
+hw5_table <- data.frame(
+  method = c("Least squares", "Proper posterior", "Reference posterior"),
+  center = c(hw5_b[2], hw5_law["center"], hw5_b[2]),
+  scale = c(hw5_se, hw5_law["scale"], hw5_se),
+  df = c(hw5_df, hw5_law["df"], hw5_df))
+hw5_table <- within(hw5_table, {
+  lower <- center + qt(.025, df) * scale
+  upper <- center + qt(.975, df) * scale
+  SE_or_SD <- scale * sqrt(df / (df - 2))
+  SE_or_SD[1] <- scale[1]
+})
+knitr::kable(hw5_table[c("method", "center", "SE_or_SD", "lower", "upper")], digits = 6)
+hist(hw5_area_sample, breaks = 32, freq = FALSE, main = "", ylim = c(0, 18),
+     col = "grey85", border = "white", xlab = "Log living-area coefficient")
+curve(dnorm(x, hw5_b[2], hw5_se), add = TRUE, col = "#266380", lwd = 3)
+curve(dt((x - hw5_law["center"]) / hw5_law["scale"], hw5_law["df"]) /
+        hw5_law["scale"], add = TRUE, col = "#D55E00", lwd = 2, lty = 2)
+legend("topright", c("Fitted sampling law", "Proper posterior"),
+       col = c("#266380", "#D55E00"), lty = 1:2, lwd = 2, bty = "n", cex = .8)
+```
+
+At fixed age and lot size, 1% more living area corresponds to about
+$100(1.01^{0.7021}-1)=0.70$% higher fitted median price. In the histogram
+the generating coefficients stay fixed and repeated samples move the
+estimate. The confidence procedure covers the fixed slope in 95% of such
+Gaussian experiments. The credible interval contains 95% of posterior
+mass given these sales. We chose the generating values from these very
+sales, so overlap of the curves cannot establish the true sampling law.
+
+## How do prior strength, center and units affect shrinkage? {#hw05-q3}
+
+*Fall 2026 · HW 5, Q3*
+
+For this comparison alone, fix $\sigma^2=\sigma_*^2$ to isolate the
+coefficient prior. Include the intercept in every prior. For
+$\beta\sim N_4(m_0,\sigma_*^2 V_0)$ the posterior is $N_4(m,\sigma_*^2 V)$,
+where
+$$
+V=(V_0^{-1}+X^\top X)^{-1},\qquad
+m=V(V_0^{-1}m_0+X^\top y).
+$$
+With $m_0=0$ and $V_0=g_0 Q$, this gives $m=c\widehat\beta$ and
+$V=cQ$ for $c=g_0/(1+g_0)$.
+
+```{r hw05-prior-choices}
+hw5_g <- c(9, 99)
+hw5_ridge <- diag(4)
+hw5_center <- c(0, 1, 0, 0)
+hw5_center_V <- diag(c(100, 0.25, 1, 1))
+hw5_A <- diag(c(1, 1, 10, 1))
+stopifnot(all(hw5_x[, "age_decades"] * 10 ==
+              hw5_sales$Yr.Sold - hw5_sales$Year.Built))
+```
+
+```{r hw05-price-shrinkage, fig.cap="Intervals conditional on the fitted variance. The dashed line marks the least-squares area estimate."}
+hw5_update <- function(V0, m0 = numeric(4), X = hw5_x) {
+  P0 <- solve(V0)
+  V <- solve(P0 + crossprod(X))
+  m <- drop(V %*% (P0 %*% m0 + crossprod(X, hw5_y)))
+  list(m = m, V = V, fitted = drop(X %*% m))
+}
+hw5_fits <- lapply(hw5_g, function(g) hw5_update(g * hw5_Q))
+names(hw5_fits) <- paste("g =", hw5_g)
+hw5_fits$Ridge <- hw5_update(hw5_ridge)
+hw5_fits$Centered <- hw5_update(hw5_center_V, hw5_center)
+hw5_intervals <- t(vapply(hw5_fits, function(fit) {
+  fit$m[2] + c(-1.96, 0, 1.96) * sqrt(hw5_s2 * fit$V[2, 2])
+}, numeric(3)))
+colnames(hw5_intervals) <- c("lower", "mean", "upper")
+knitr::kable(hw5_intervals, digits = 4)
+par(mar = c(4, 6, 1, 1))
+plot(hw5_intervals[, 2], 4:1, xlim = range(hw5_intervals), yaxt = "n",
+     pch = 19, col = "#266380", xlab = "Log living-area coefficient", ylab = "")
+axis(2, at = 4:1, labels = rownames(hw5_intervals), las = 1)
+segments(hw5_intervals[, 1], 4:1, hw5_intervals[, 3], 4:1, col = "#266380", lwd = 2)
+abline(v = hw5_b[2], lty = 2)
+hw5_zero <- hw5_update(hw5_center_V)
+c(same_covariance_zero_center = unname(hw5_zero$m[2]))
+```
+
+Increasing $g_0$ from 9 to 99 raises the retained fraction from 0.90 to
+0.99 and increases the posterior SD by a factor $\sqrt{0.99/0.90}$.
+Holding the fourth prior's covariance fixed and moving the area center
+from zero to one raises its posterior mean from 0.636 to 0.732. Without
+external evidence for unit elasticity I would use $g_0=99$ among these
+choices. It gives the prior precision $1/99$ of the sample precision in
+each design direction, including the intercept.
+
+### What if age is recorded in years?
+
+With $\widetilde X=XA$, $A=\operatorname{diag}(1,1,10,1)$, the same
+linear predictor requires $\widetilde\beta=A^{-1}\beta$. Transforming
+the ridge covariance multiplier gives
+$A^{-1}I_4(A^{-1})^\top=\operatorname{diag}(1,1,0.01,1)$.
+
+```{r hw05-price-units}
+hw5_years <- hw5_x %*% hw5_A
+hw5_preserved <- hw5_update(diag(c(1, 1, .01, 1)), X = hw5_years)
+hw5_unchanged <- hw5_update(diag(4), X = hw5_years)
+hw5_change <- function(fit) max(abs(fit$fitted - hw5_fits$Ridge$fitted))
+stopifnot(hw5_change(hw5_preserved) < 1e-10)
+c(transformed_prior = hw5_change(hw5_preserved),
+  reused_identity = hw5_change(hw5_unchanged))
+```
+
+Reusing the identity makes the prior SD of the per-year slope ten
+times as large as intended. The largest fitted log-price change is only
+0.0001401 in this dataset. A $g$-prior transforms automatically because
+$(\widetilde X^\top\widetilde X)^{-1}=A^{-1}Q(A^{-1})^\top$.
+
 # Section 4.4 — Prediction and Model Checking
 
 **Concept.** A future response has uncertainty from the regression mean and
@@ -472,5 +733,10 @@ stopifnot(max(abs(rmse-c(.226,.056)))<.001)
 Across these three withheld runs, the curvature term reduces median-prediction
 RMSE from 0.226 to 0.056 loss units. The comparison covers only these three
 larger configurations.
+
+---
+
+[Worked example index](../practice.html) ·
+[Separate handout — Stopping-distance predictions](homework-04.html)
 
 R `r getRversion()` · BayesComp `r utils::packageVersion('BayesComp')`

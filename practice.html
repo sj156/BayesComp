@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+
+<html>
+
+<head>
+
+<meta charset="utf-8" />
+<meta name="generator" content="pandoc" />
+<meta http-equiv="X-UA-Compatible" content="IE=EDGE" />
+
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+
+
+
+<title>Worked examples by homework</title>
+
+<script>// Pandoc 2.9 adds attributes on both header and div. We remove the former (to
+// be compatible with the behavior of Pandoc < 2.8).
+document.addEventListener('DOMContentLoaded', function(e) {
+  var hs = document.querySelectorAll("div.section[class*='level'] > :first-child");
+  var i, h, a;
+  for (i = 0; i < hs.length; i++) {
+    h = hs[i];
+    if (!/^h[1-6]$/i.test(h.tagName)) continue;  // it should be a header h1-h6
+    a = h.attributes;
+    while (a.length > 0) h.removeAttribute(a[0].name);
+  }
+});
+</script>
+
+<style type="text/css">
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+span.underline{text-decoration: underline;}
+div.column{display: inline-block; vertical-align: top; width: 50%;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+</style>
+
+
+
+
+
+
+
+
+
+
+
+</head>
+
+<body>
+
+
+
+
+<h1 class="title toc-ignore">Worked examples by homework</h1>
+<h3 class="subtitle">STA5001 · Bayesian &amp; Computational Statistics ·
+Fall 2026</h3>
+
+
+
+<style>
+body { max-width: 60rem; margin: auto; padding: 2rem 4%; font: 17px/1.55 system-ui,sans-serif; color: #22384a; }
+h1, h2 { line-height: 1.18; letter-spacing: -.025em; margin-bottom: .3em; }
+h1 { font-size: 2.15rem; }
+h2 { font-size: 1.35rem; margin-top: 1.8em; }
+.subtitle { font-weight: 600; color: #52687a; margin: .35em 0 1.6em; font-size: 1rem; }
+a { color: #005f74; text-underline-offset: .18em; text-decoration-thickness: 1px; }
+a:hover, a:focus { color: #923715; }
+table { border-collapse: collapse; width: 100%; margin: 1.6em 0; }
+col:nth-child(1) { width: 24%; }
+col:nth-child(2) { width: 60%; }
+col:nth-child(3) { width: 16%; }
+td, th { vertical-align: top; padding: .68em .65em; border-bottom: 1px solid #d7e1e5; text-align: left; }
+th { font-size: .9rem; background: #eaf2f4; }
+td:first-child { font-weight: 650; }
+td:last-child { white-space: nowrap; }
+p { max-width: 85ch; }
+code { font-size: .9em; }
+@media(max-width: 600px) {
+body { padding: 1rem 3%; font-size: 15px; }
+table, tbody, tr, td { display: block; }
+thead, colgroup { display: none; }
+tr { padding: .8em 0; border-bottom: 1px solid #d7e1e5; }
+td { padding: .2em 0; border: none; }
+td:last-child::before { content: "R source · "; color: #52687a; }
+}
+</style>
+<p>Choose a question to open the worked example in its notebook. The 30
+questions include derivations, executable R code, numerical checks,
+figures and interpretations. The last column links to the R Markdown
+sources. Run each notebook in order to reproduce the results.</p>
+<table>
+<colgroup>
+<col width="33%" />
+<col width="33%" />
+<col width="33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Homework</th>
+<th>Worked examples</th>
+<th>R source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1 · Simulation</td>
+<td><a href="section-01/section-01.html#hw01-q1">1. Two coins</a> · <a href="section-01/section-01.html#hw01-q2">2. Running averages</a> · <a href="section-01/section-01.html#hw01-q3">3. Monte Carlo error</a> · <a href="section-01/section-01.html#hw01-q4">4. Rare events</a></td>
+<td><a href="section-01/section-01.Rmd">Section 1</a></td>
+</tr>
+<tr class="even">
+<td>2 · Posterior draws</td>
+<td><a href="section-02/section-02.html#hw02-q1">1. Copying draws</a> ·
+<a href="section-11/section-11.html#hw02-q2">2. AR(1) precision</a> · <a href="section-02/section-02.html#hw02-q3">3. Request volumes</a></td>
+<td><a href="section-02/section-02.Rmd">Section 2</a> · <a href="section-11/section-11.Rmd">11</a></td>
+</tr>
+<tr class="odd">
+<td>3 · Prediction</td>
+<td><a href="section-03/section-03.html#hw03-q1">1. Known variance</a> ·
+<a href="section-03/section-03.html#hw03-q2">2. Unknown
+variance</a></td>
+<td><a href="section-03/section-03.Rmd">Section 3</a></td>
+</tr>
+<tr class="even">
+<td>4 · Gaussian models</td>
+<td><a href="section-03/section-03.html#hw04-q1">1. Group means</a> · <a href="section-03/section-03.html#hw04-q2">2. Nested classes</a> · <a href="section-03/section-03.html#hw04-q3">3. Covariance updates</a></td>
+<td><a href="section-03/section-03.Rmd">Section 3</a></td>
+</tr>
+<tr class="odd">
+<td>5 · Ames housing</td>
+<td><a href="section-04/section-04.html#hw05-q1">1. Error
+distributions</a> · <a href="section-04/section-04.html#hw05-q2">2.
+Intervals</a> · <a href="section-04/section-04.html#hw05-q3">3. Priors
+and units</a></td>
+<td><a href="section-04/section-04.Rmd">Section 4</a></td>
+</tr>
+<tr class="even">
+<td>6 · Model uncertainty</td>
+<td><a href="section-05/section-05.html#hw06-q1">1. Recipe
+preferences</a> · <a href="section-05/section-05.html#hw06-q2">2.
+Ammonia loss</a></td>
+<td><a href="section-05/section-05.Rmd">Section 5</a></td>
+</tr>
+<tr class="odd">
+<td>7 · Latency</td>
+<td><a href="section-06/section-06.html#hw07-q1">1. Inversion,
+rejection, a faulty envelope and resampling</a></td>
+<td><a href="section-06/section-06.Rmd">Section 6</a></td>
+</tr>
+<tr class="even">
+<td>8 · Regression mixtures</td>
+<td><a href="section-07/section-07.html#hw08-q1">1. Gibbs updates</a> ·
+<a href="section-07/section-07.html#hw08-q2">2. Recovering lines</a> ·
+<a href="section-07/section-07.html#hw08-q3">3. Bike demand</a></td>
+<td><a href="section-07/section-07.Rmd">Section 7</a></td>
+</tr>
+<tr class="odd">
+<td>9 · Cancellations</td>
+<td><a href="section-08/section-08.html#hw09-q1">1a–b. Random walk</a> ·
+<a href="section-09/section-09.html#hw09-q1c">1c. Latent normals</a> ·
+<a href="section-09/section-09.html#hw09-q2">2. Simulation</a> · <a href="section-09/section-09.html#hw09-q3">3. City hotels</a></td>
+<td><a href="section-08/section-08.Rmd">Section 8</a> · <a href="section-09/section-09.Rmd">9</a></td>
+</tr>
+<tr class="even">
+<td>10 · Classification</td>
+<td><a href="section-10/section-10.html#practice-10">1. Image
+features</a> · <a href="section-10/section-10.html#hw10-q2">2. HMC and
+Pólya–Gamma</a> · <a href="section-10/section-10.html#hw10-q3">3.
+Contrast loss</a></td>
+<td><a href="section-10/section-10.Rmd">Section 10</a></td>
+</tr>
+<tr class="odd">
+<td>11 · Variational Bayes</td>
+<td><a href="section-13/section-13.html#practice-13">1. Soft
+assignments</a> · <a href="section-13/section-13.html#hw11-q2">2. Mean
+updates</a> · <a href="section-13/section-13.html#hw11-q3">3. CAVI
+paths</a></td>
+<td><a href="section-13/section-13.Rmd">Notebook 13 · Lecture
+§14</a></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Further worked example.</strong> Return to Homework 6 in the
+<a href="section-12/section-12.html#taste-laplace">Laplace notebook for
+Section 13</a> to compare Laplace and exact Bayes factors for the taste
+study (<a href="section-12/section-12.Rmd">R source</a>).</p>
+<div id="working-with-the-notebooks" class="section level2">
+<h2>Working with the notebooks</h2>
+<p>Keep this page in the main companion folder so the links work
+offline. Each example keeps its original homework and question number.
+The six separate files named <code>homework-NN</code> are additional
+handouts numbered by section.</p>
+<p>To run the examples, install the local <code>BayesComp</code> package
+from the same folder, along with <code>rmarkdown</code>,
+<code>BayesLogit</code> and <code>posterior</code>. The <a href="README.md">README</a> gives the installation commands. Open a
+notebook in RStudio and choose <strong>Knit</strong> or use <strong>Code
+→ Download Rmd</strong> in its HTML page. The sampling times in the
+image example depend on the machine.</p>
+</div>
+
+
+
+<!-- code folding -->
+
+
+
+</body>
+</html>

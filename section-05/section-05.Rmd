@@ -331,4 +331,250 @@ The BIC calculation uses only the maximized likelihood and dimension penalty. Fi
 
 The two probabilities of exceeding 30 cubic feet differ by about seven percentage points. Their posterior-weighted average gives a chance of about one in six.
 
+# Worked example — When does prior scale change the preferred model? {#practice-05}
+
+## Do customers prefer the new recipe? {#hw06-q1}
+
+*Fall 2026 · HW 6, Q1*
+
+In a simulated blinded taste study, 100 independently recruited consumers
+try two recipes in randomized order. Of these, 60 choose the new recipe.
+Extend the fair-coin comparison in Section 5.2 to distinguish evidence for
+a difference from evidence for its direction.
+
+Let $T\mid\theta\sim\operatorname{Bin}(100,\theta)$ count new-recipe
+choices. Give the models equal prior probability. Under $M_0$,
+$\theta=1/2$. Under $M_1$, $\theta\sim\operatorname{Beta}(a,a)$ with
+$a=\kappa/2$ for a fixed $\kappa>0$. This alternative allows either recipe
+to be preferred.
+
+```{r hw06-taste-inputs}
+hw6_choices <- c(new = 60L, original = 40L)
+hw6_kappa <- c(20, 2, 0.2, 0.02)
+hw6_theta <- seq(0, 1, length.out = 1001)
+stopifnot(sum(hw6_choices) == 100, all(hw6_kappa > 0))
+```
+
+### Evidence for a difference and its direction
+
+The null gives $m_0(60)=\binom{100}{60}2^{-100}$. Multiplying the
+binomial likelihood by the alternative prior and integrating gives
+$$
+m_1(60)=\binom{100}{60}\frac{B(60+a,40+a)}{B(a,a)}.
+$$
+Both count probabilities sum over the same orderings, so the binomial
+coefficient cancels in $\mathrm{BF}_{10}=m_1(60)/m_0(60)$. Equal prior
+odds give $w=\Pr(M_1\mid T=60)=\mathrm{BF}_{10}/(1+\mathrm{BF}_{10})$.
+Conditional on $M_1$ the posterior is $\operatorname{Beta}(A,B)$, with
+$A=60+a$, $B=40+a$. Only the part above $1/2$ favors the new recipe.
+
+```{r hw06-taste-evidence}
+hw6_a <- hw6_kappa / 2
+hw6_A <- hw6_choices[["new"]] + hw6_a
+hw6_B <- hw6_choices[["original"]] + hw6_a
+hw6_logbf <- 100 * log(2) + lbeta(hw6_A, hw6_B) - lbeta(hw6_a, hw6_a)
+hw6_w <- plogis(hw6_logbf)
+hw6_pref <- hw6_w * pbeta(.5, hw6_A, hw6_B, lower.tail = FALSE)
+hw6_mu <- hw6_A / (hw6_A + hw6_B)
+hw6_v <- hw6_mu * (1 - hw6_mu) / (hw6_A + hw6_B + 1)
+knitr::kable(data.frame(kappa = hw6_kappa, prior_SD = .5 / sqrt(hw6_kappa + 1),
+                        BF10 = exp(hw6_logbf), w = hw6_w,
+                        favored = ifelse(hw6_w > .5, "M1", "M0"),
+                        mean_M1 = hw6_mu, SD_M1 = sqrt(hw6_v),
+                        Pr_new_better = hw6_pref), digits = 4)
+```
+
+At $\kappa=20$, the probability of a difference is 0.686 and the
+probability of a preference for the new recipe is 0.663. As
+$\kappa\downarrow0$, the alternative spends more prior mass near 0 and
+1, where a 60–40 split is implausible. Since $B(a,a)\sim4/\kappa$ and
+$B(A,B)\to B(60,40)$, the Bayes factor tends to zero. Conditional on the
+alternative, the posterior mean $(60+a)/(100+2a)$ still tends to 0.60.
+
+### Prediction with a point mass
+
+The full posterior is $(1-w)\delta_{1/2}+w\operatorname{Beta}(A,B)$.
+Let $\mu$ and $v$ be the conditional beta mean and variance. Averaging
+the two conditional means and then applying total variance gives
+$$
+E(\theta\mid T)=\tfrac12+w(\mu-\tfrac12),\qquad
+\operatorname{Var}(\theta\mid T)=wv+w(1-w)(\mu-\tfrac12)^2.
+$$
+The first variance term averages the within-model variances. The second
+is the variance of the two possible conditional means. For one further
+conditionally independent choice,
+$\Pr(Y_{\mathrm{new}}=1\mid T)=E\{\Pr(Y_{\mathrm{new}}=1\mid\theta,T)\mid T\}
+=E(\theta\mid T)$.
+
+```{r hw06-taste-mixture, fig.cap="The two curves have areas equal to their model probabilities. Each label gives the separate probability mass at one half."}
+hw6_keep <- c(1, 4)
+hw6_within <- hw6_w * hw6_v
+hw6_between <- hw6_w * (1 - hw6_w) * (hw6_mu - .5)^2
+hw6_predictions <- data.frame(
+  kappa = hw6_kappa, mean_and_prediction = .5 + hw6_w * (hw6_mu - .5),
+  within = hw6_within, between = hw6_between,
+  variance = hw6_within + hw6_between,
+  selected_prediction = ifelse(hw6_w > .5, hw6_mu, .5))
+knitr::kable(hw6_predictions[hw6_keep, ], digits = 6, row.names = FALSE)
+hw6_density <- function(x, j) hw6_w[j] * dbeta(x, hw6_A[j], hw6_B[j])
+hw6_mass <- sapply(hw6_keep, function(j) integrate(hw6_density, 0, 1, j = j,
+                                                   rel.tol = 1e-10)$value)
+stopifnot(max(abs(hw6_mass - hw6_w[hw6_keep])) < 1e-8)
+hw6_curves <- sapply(hw6_keep, function(j) hw6_density(hw6_theta, j))
+matplot(hw6_theta, hw6_curves, type = "l", lwd = 2, lty = 1:2,
+        col = c("#266380", "#A64C28"), xlab = "New-recipe choice probability",
+        ylab = "Continuous posterior density")
+abline(v = .5, lty = 3, col = "grey50")
+legend("topleft", sprintf("kappa = %g, mass at 0.5 = %.3f",
+       hw6_kappa[hw6_keep], 1 - hw6_w[hw6_keep]),
+       col = c("#266380", "#A64C28"), lwd = 2, lty = 1:2, bty = "n", cex = .82)
+```
+
+At $\kappa=20$ selecting $M_1$ predicts 0.583 versus the model average
+0.557. At $\kappa=0.02$ selecting $M_0$ predicts exactly 0.50 while
+averaging gives 0.502. The small second curve carries about 1.86% of
+the posterior probability. [Section 12](../section-12/section-12.html#taste-laplace)
+checks how closely Laplace integration recovers these model odds.
+
+## Which plant variables help explain ammonia loss? {#hw06-q2}
+
+*Fall 2026 · HW 6, Q2*
+
+Extend the four-model enumeration in Section 5.4 to all subsets of three
+predictors. Use all 21 days in Brownlee's
+[ammonia-plant data](https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/stackloss.html).
+The response is ten times the percentage of incoming ammonia that escapes
+unabsorbed. The predictors record plant operation rate, cooling-water
+temperature and acid concentration (ten times the acid percentage minus
+500). Center the predictors in their recorded units. Use no interactions.
+
+```{r hw06-plant-design}
+hw6_plant <- datasets::stackloss
+hw6_y <- hw6_plant$stack.loss
+hw6_yc <- hw6_y - mean(hw6_y)
+hw6_X <- scale(as.matrix(hw6_plant[, 1:3]), center = TRUE, scale = FALSE)
+hw6_n <- length(hw6_y)
+hw6_g <- c(1, hw6_n, hw6_n^2)
+stopifnot(hw6_n == 21, !anyNA(hw6_plant), qr(hw6_X)$rank == 3,
+          max(abs(colMeans(hw6_X))) < 1e-12)
+```
+
+For $\gamma\in\{0,1\}^3$, let $X_\gamma$ contain the columns of $X$
+with $\gamma_j=1$ and write $S_\gamma=\sum_j\gamma_j$.
+Give each model prior probability $1/8$ and use
+the same prior $p(\alpha,\sigma^2)\propto1/\sigma^2$ for intercept and
+variance throughout. The common constant cancels in Bayes factors. Use
+$$
+Y\mid\alpha,\beta_\gamma,\sigma^2,M_\gamma
+\sim N_n(\alpha\mathbf 1+X_\gamma\beta_\gamma,\sigma^2 I_n),
+$$
+$$
+\beta_\gamma\mid\sigma^2,M_\gamma
+\sim N_{S_\gamma}\left(0,g\sigma^2(X_\gamma^\top X_\gamma)^{-1}\right).
+$$
+Omit the slope block in the intercept-only model $M_0$.
+
+For a nonempty subset let $\widehat\beta_\gamma$ be the least-squares
+slope vector for $y_c=y-\bar y\mathbf 1$ on $X_\gamma$. Write
+$R_\gamma^2=\|X_\gamma\widehat\beta_\gamma\|^2/(y_c^\top y_c)$ and
+$c=g/(1+g)$. The posterior slope mean is $c\widehat\beta_\gamma$ and
+$$
+\ell_\gamma=\log\mathrm{BF}_{\gamma,0}
+=-\frac{S_\gamma}{2}\log(1+g)-\frac{n-1}{2}\log(1-cR_\gamma^2).
+$$
+Set $S_0=R_0^2=\ell_0=0$.
+
+### Exact evidence and a BIC comparison
+
+Centering removes the intercept from the slope equations. In a nonempty
+model the prior adds $X_\gamma^\top X_\gamma/g$ to the data precision
+in units of $1/\sigma^2$, giving the factor $c$ in the posterior mean.
+Integrating the slopes contributes $(1+g)^{-S_\gamma/2}$, while the
+residual quadratic becomes $y_c^\top y_c(1-cR_\gamma^2)$. Integrating
+the variance on $n-1$ centered dimensions gives the second log term
+above. The same eight projections work for every $g$.
+
+```{r hw06-plant-subsets}
+hw6_models <- as.matrix(expand.grid(Air = 0:1, Water = 0:1, Acid = 0:1))
+hw6_size <- rowSums(hw6_models)
+hw6_names <- apply(hw6_models, 1, function(row) {
+  if (!any(row == 1)) return("Intercept only")
+  paste(names(row)[row == 1], collapse = " + ")
+})
+# Each row stores three slope positions, including zeros for omitted variables.
+hw6_ols <- t(apply(hw6_models, 1, function(row) {
+  keep <- row == 1
+  b <- numeric(3)
+  if (any(keep)) b[keep] <- qr.solve(hw6_X[, keep, drop = FALSE], hw6_yc)
+  b
+}))
+hw6_r2 <- colSums((hw6_X %*% t(hw6_ols))^2) / sum(hw6_yc^2)
+hw6_compare <- function(g) {
+  shrink <- g / (1 + g)
+  log_bf <- -hw6_size / 2 * log1p(g) - (hw6_n - 1) / 2 * log1p(-shrink * hw6_r2)
+  weight <- normalize_log(log_bf)
+  stopifnot(exp(log_bf[1]) == 1, abs(sum(weight) - 1) < 1e-12)
+  list(log_bf = log_bf, weight = weight, mean = shrink * hw6_ols,
+       inclusion = drop(weight %*% hw6_models), best = which.max(weight))
+}
+hw6_base <- hw6_compare(hw6_n)
+hw6_sse <- sum(hw6_yc^2) * (1 - hw6_r2)
+hw6_bic <- hw6_n * log(hw6_sse / hw6_n) + (hw6_size + 2) * log(hw6_n)
+hw6_diff <- hw6_bic - hw6_bic[1]
+hw6_bic_w <- normalize_log(-hw6_diff / 2)
+knitr::kable(data.frame(model = hw6_names, R2 = round(hw6_r2, 4),
+                        log_BF = round(hw6_base$log_bf, 4),
+                        posterior = signif(hw6_base$weight, 4),
+                        delta_BIC = round(hw6_diff, 4), BIC_weight = signif(hw6_bic_w, 4)),
+             digits = 14, row.names = FALSE)
+```
+
+BIC uses the **unshrunk** residual sum of squares $y_c^\top y_c(1-R_\gamma^2)$
+and counts the intercept and variance along with the slopes. Equal model
+priors let us normalize $\exp(-\Delta_{\mathrm{BIC}}/2)$ directly.
+Air flow and water temperature win together under both calculations.
+Their exact weight at $g=21$ is 0.690, compared with 0.709 from BIC.
+At 21 observations the model-dependent terms omitted from the leading
+BIC approximation can still change the weights.
+
+### Selecting a subset and averaging its alternatives
+
+For each predictor, average its inclusion indicator and its posterior
+slope mean across the same eight models. The selected fit has a zero
+slope wherever it omits a variable.
+
+```{r hw06-plant-inclusion, fig.cap="Each line tracks one predictor across the three prior scales. The horizontal axis is logarithmic."}
+knitr::kable(data.frame(predictor = colnames(hw6_X),
+                        inclusion = hw6_base$inclusion,
+                        averaged = drop(hw6_base$weight %*% hw6_base$mean),
+                        selected = hw6_base$mean[hw6_base$best, ]),
+             digits = 4, row.names = FALSE)
+hw6_by_g <- lapply(hw6_g, hw6_compare)
+hw6_pip <- t(vapply(hw6_by_g, function(fit) fit$inclusion, numeric(3)))
+hw6_best <- vapply(hw6_by_g, function(fit) fit$best, integer(1))
+knitr::kable(data.frame(g = hw6_g, winner = hw6_names[hw6_best],
+                        weight = sapply(hw6_by_g, function(fit) max(fit$weight))),
+             digits = 4)
+hw6_colors <- c("#266380", "#A64C28", "#00815A")
+matplot(hw6_g, hw6_pip, type = "b", log = "x", xaxt = "n", ylim = c(0, 1),
+        xlab = "Prior scale g", ylab = "Inclusion probability", lwd = 2,
+        col = hw6_colors, pch = c(16, 17, 15), lty = 1:3)
+axis(1, at = hw6_g)
+legend("right", colnames(hw6_X), lty = 1:3, col = hw6_colors,
+       pch = c(16, 17, 15), bty = "n")
+```
+
+The winning subset stays fixed, yet the acid inclusion probability falls
+from 0.425 to 0.073. At $g=n$ the selected fit excludes acid while the
+model average retains a contribution from its 23% inclusion probability.
+These are associations in the observed operating conditions. Increasing
+$g$ weakens slope shrinkage within each model and increases the evidence
+penalty per added slope, $\log(1+g)/2$. As in the taste study, the
+evidence can move substantially even when the leading fit changes little.
+
+---
+
+[Worked example index](../practice.html) ·
+[Separate handout — Model averaging for process loss](homework-05.html)
+
 R `r getRversion()` · BayesComp `r utils::packageVersion('BayesComp')`

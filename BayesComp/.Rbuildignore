@@ -1,2 +1,3 @@
 ^tools/render-sections[.]R$
 ^tools/generate-homework-data[.]R$
+^tools/prepare-practice-data[.]R$

@@ -209,6 +209,91 @@ Both chains receive 20,000 retained transitions. A MALA step also evaluates a ca
 
 The posterior mean risk increase between the two specified doses is about 59 percentage points. Compute each difference from the same coefficient pair to preserve posterior dependence.
 
+## Worked example — A random walk for booking cancellations {#practice-08}
+
+### How does lead time affect the probability of cancellation? {#hw09-q1}
+
+*Fall 2026 · HW 9, Q1(a–b)*
+
+We keep the bioassay example's idea of comparing two probabilities
+but switch to a probit link. For independent observations given
+$\beta\sim N_2(0,4I_2)$, the probability of cancellation is
+$p(x_i;\beta)=\Phi(\beta_0+\beta_1x_i)$. Here $X$ has rows $(1,x_i)$.
+Write $\eta=X\beta$ and $s_i=2y_i-1$. Each non-cancellation contributes
+$1-\Phi(\eta_i)=\Phi(-\eta_i)$, so the log posterior up to a constant is
+$$
+\ell(\beta)=\sum_i\log\Phi(s_i\eta_i)-\beta^\top\beta/8.
+$$
+
+Fix $V=(X^\top X+I/4)^{-1}$ for this dataset. A Gaussian proposal with
+mean $\beta$ and covariance $1.8^2V$ has the same density at an increment
+and its negative. Cancelling these factors in the MH ratio gives
+$\log\alpha=\min(0,\ell(\beta^*)-\ell(\beta))$. For $R^\top R=V$,
+the increment $1.8R^\top e$ with $e\sim N_2(0,I)$ has exactly that
+covariance. The code below is the implementation of
+`BayesComp::probit_kernel()` used again in Section 9.
+
+```{r hw09-definition}
+probit_kernel <- function(X, y) {
+  stopifnot(is.matrix(X), is.numeric(X), nrow(X) > 0, ncol(X) > 0,
+            all(is.finite(X)), is.numeric(y), is.null(dim(y)),
+            length(y) == nrow(X), all(y %in% c(0, 1)))
+  p <- ncol(X)
+  s <- 2*y - 1
+  V <- solve(crossprod(X) + diag(.25, p))
+  R <- chol(V)
+  logpost <- function(beta) {
+    stopifnot(is.numeric(beta), length(beta) == p, all(is.finite(beta)))
+    sum(stats::pnorm(s * drop(X %*% beta), log.p = TRUE)) - sum(beta^2)/8
+  }
+  walk <- function(beta) {
+    current <- logpost(beta)
+    proposal <- as.numeric(beta) + 1.8 * drop(crossprod(R, stats::rnorm(p)))
+    log_alpha <- min(0, logpost(proposal) - current)
+    accepted <- log(stats::runif(1)) < log_alpha
+    list(beta = if (accepted) proposal else as.numeric(beta), accepted = accepted)
+  }
+  list(logpost = logpost, walk = walk, V = V, R = R)
+}
+```
+
+For the simulated bookings $x_i\sim\mathrm{Unif}(-2,2)$ and
+$y_i\mid x_i\sim\mathrm{Bernoulli}(\Phi(-0.3+x_i))$.
+We check the log density at zero and follow one complete walk.
+Retaining the old value after a rejection records the time spent
+at each state.
+
+```{r hw09-walk, fig.height=3.4, fig.cap="The random walk starts at zero. The horizontal line gives the generating slope. Short flat runs are rejected proposals."}
+set.seed(5001091)
+book_x <- runif(300, -2, 2)
+book_X <- cbind(1, x = book_x)
+book_y <- rbinom(300, 1, pnorm(-.3 + book_x))
+book_model <- probit_kernel(book_X, book_y)
+stopifnot(abs(book_model$logpost(c(0, 0)) + 300*log(2)) < 1e-10,
+          max(abs(crossprod(book_model$R) - book_model$V)) < 1e-12)
+book_draw <- matrix(NA_real_, 8000, 2)
+book_accept <- logical(8000)
+book_b <- c(0, 0)
+for (t in 1:8000) {
+  step_b <- book_model$walk(book_b)
+  book_b <- step_b$beta
+  book_draw[t, ] <- book_b
+  book_accept[t] <- step_b$accepted
+}
+book_keep <- 2001:8000
+data.frame(cancellations = sum(book_y), acceptance = mean(book_accept[book_keep]),
+           slope = mean(book_draw[book_keep, 2]))
+plot(book_draw[1:250, 2], type = "s", col = "#18647F", xlab = "Iteration",
+     ylab = "Slope", ylim = range(1, book_draw[1:250, 2]))
+abline(h = 1, lty = 2, col = "#AC482B")
+```
+
+The fitted slope is positive. Its units are those of the latent normal
+index. A probability difference depends on **both** coefficients and
+the two predictor values. The [augmented analysis in Section 9](../section-09/section-09.html#hw09-q1c)
+computes this difference on each draw and checks the result against
+an independent implementation using latent variables.
+
 ## White Sands chronology and a shared seed offset
 
 The lecture compares two ordered horizons from the White Sands footprints study. The package provides the course's two seed and two pollen measurements (Springer et al., 2026, Table S4) plus the 19–27 ka portion of IntCal20 (Reimer et al., 2020). Compare three fits for the deeper horizon: seeds alone, paired dates with offset fixed at zero, and paired dates with an estimated shared nonnegative seed offset. Use an ordered midpoint grid to benchmark age sampling.
@@ -282,5 +367,9 @@ print(c(grid_mean=sum(ages$age*ages$paired),
 ```
 
 Each off-diagonal grid cell retains the full ordered area. A cell on the diagonal contributes half its area. The paired likelihood shares calibration uncertainty within each horizon, while the half-normal offset shifts both seed dates together. Holding the paired data fixed, allowing the offset moves the deeper median from 24.48 to 23.37 thousand calendar years BP. The seed-only fit gives 24.87 thousand years BP.
+
+---
+
+[Worked example index](../practice.html)
 
 R `r getRversion()` · BayesComp `r packageVersion("BayesComp")`

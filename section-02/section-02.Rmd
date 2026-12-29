@@ -129,6 +129,62 @@ Posterior probability and fixed-parameter coverage answer different
 questions. **Extension:** repeat this calculation under `Beta(2,8)` and
 verify the average using that prior, rather than a uniform average.
 
+## Worked example — Posterior draws that repeat {#practice-02}
+
+### What if a sampler keeps copying its last value? {#hw02-q1}
+
+*Fall 2026 · HW 2, Q1*
+
+Seven successes in 20 conditionally independent Bernoulli trials give
+likelihood $\theta^7(1-\theta)^{13}$. Multiplying by the
+$\mathrm{Beta}(2,2)$ density gives the kernel $\theta^8(1-\theta)^{14}$.
+The posterior is $\mathrm{Beta}(9,15)$ with mean $9/24=0.375$.
+For the tail probability we average indicators. Each Monte Carlo
+standard error (MCSE) uses the sample SD of the function being averaged.
+
+```{r hw02-independent}
+set.seed(500102)
+iid_beta <- lapply(c(2000, 8000), function(n) rbeta(n, 9, 15))
+beta_checks <- function(x) {
+  g <- cbind(mean = x, above_half = as.numeric(x > .5))
+  data.frame(draws = length(x), target = colnames(g),
+             exact = c(9/24, pbeta(.5, 9, 15, lower.tail = FALSE)),
+             estimate = colMeans(g), MCSE = apply(g, 2, sd)/sqrt(length(x)))
+}
+knitr::kable(do.call(rbind, lapply(iid_beta, beta_checks)),
+             digits = 5, row.names = FALSE)
+```
+
+The fourfold increase in draws roughly halves both MCSEs. The posterior
+SD remains $\sqrt{9(15)/(24^2\cdot25)}$ or `r round(sqrt(9*15/(24^2*25)),4)`.
+That spread describes uncertainty about $\theta$ given the same data.
+
+```{r hw02-traces, fig.height=4.4, fig.cap="Independent draws and a chain with a 95% chance of repeating. Each uses the same marginal posterior."}
+beta_copy <- numeric(2000)
+beta_copy[1] <- rbeta(1, 9, 15)
+for (i in 2:length(beta_copy)) {
+  beta_copy[i] <- if (runif(1) < .95) beta_copy[i-1] else rbeta(1, 9, 15)
+}
+beta_series <- list(Independent = iid_beta[[1]], Repeated = beta_copy)
+beta_old <- par(mfrow = c(2, 1), mar = c(3.2, 4, 2, .8), mgp = c(1.9, .6, 0))
+for (nm in names(beta_series)) {
+  x_b <- beta_series[[nm]]
+  plot(x_b, type = "l", col = "#18647F", ylim = range(unlist(beta_series)),
+       ylab = expression(theta), xlab = "Iteration",
+       main = sprintf("%s   (lag 1 = %.3f)", nm, cor(x_b[-1], x_b[-length(x_b)])))
+  abline(h = 9/24, col = "#AC482B", lty = 2)
+}
+par(beta_old)
+```
+
+A copy of a posterior draw and an independent refresh both have the
+posterior law. But the chance of no refresh over $h$ steps is $0.95^h$,
+which is also the lag correlation for either nonconstant summary. Summing
+these correlations gives a long-run variance multiplier
+$1+2(0.95)/(1-0.95)=39$. The iid formula understates the long-run MCSE
+by a factor of about 6.24. The [AR(1) calculation](../section-11/section-11.html#hw02-q2)
+explains the same geometric sum for a continuous transition.
+
 # Section 2.2 — Poisson Rates with a Gamma Prior
 
 **Concept.** Counts update the Gamma shape and total exposure updates the rate.
@@ -197,6 +253,62 @@ variation. **Extension:** convert all exposures to hours. The hourly rate
 is the daily rate divided by 24; multiply the Gamma rate hyperparameters
 by 24 and verify unchanged prediction for one physical day.
 
+## Worked example — Capacity and the next request count {#hw02-q3}
+
+*Fall 2026 · HW 2, Q3*
+
+A coding assistant receives 20 requests in ten hours. With independent
+$\mathrm{Poisson}(\lambda)$ hourly counts given $\lambda$, the likelihood
+is proportional to $\lambda^{20}e^{-10\lambda}$. A Gamma prior of shape 3
+and rate 2 changes this to $\lambda^{22}e^{-12\lambda}$, again a Gamma
+kernel. Thus $\lambda\mid D\sim\mathrm{Gamma}(23,12)$ in shape–rate form.
+
+For squared loss the posterior risk derivative is $2(u-E[\lambda\mid D])$.
+Absolute loss gives $2F(u)-1$ for posterior CDF $F$. Under
+$4(\lambda-u)_+ + (u-\lambda)_+$ the derivative becomes
+$F(u)-4[1-F(u)]$. The respective minimizers are the mean, median
+and 80th percentile. More expensive underestimation raises the decision.
+
+```{r hw02-decisions}
+rate_actions <- c(squared = 23/12, absolute = qgamma(.5, 23, rate = 12),
+                  asymmetric = qgamma(.8, 23, rate = 12))
+rate_interval <- qgamma(c(.025, .975), 23, rate = 12)
+round(rate_actions, 4)
+round(rate_interval, 4)
+```
+
+The central interval contains 95% posterior mass for the hourly **rate**.
+More draws only refine a numerical estimate of its endpoints. An hourly
+count has additional Poisson variation. Integrating its probability mass
+against the Gamma posterior gives a negative binomial with size 23 and
+success probability $12/13$.
+
+```{r hw02-predict, fig.height=3.5, fig.cap="Integrating the rate changes the predictive probabilities. Points show frequencies from 10,000 simulated hours."}
+set.seed(5001023)
+rate_draw <- rgamma(10000, 23, rate = 12)
+next_hour <- rpois(length(rate_draw), rate_draw)
+rate_mean <- 23/12
+rate_var <- 23/12^2
+knitr::kable(data.frame(quantity = c("P(count >= 3)", "Mean", "Variance"),
+  simulated = c(mean(next_hour >= 3), mean(next_hour), var(next_hour)),
+  predictive = c(pnbinom(2, 23, 12/13, lower.tail = FALSE),
+                 rate_mean, rate_mean + rate_var),
+  fixed_rate = c(ppois(2, rate_mean, lower.tail = FALSE), rate_mean, rate_mean)),
+  digits = 4)
+rate_k <- 0:8
+rate_prob <- rbind(dnbinom(rate_k, 23, 12/13), dpois(rate_k, rate_mean))
+rate_pos <- barplot(rate_prob, beside = TRUE, names.arg = rate_k,
+   col = c("#18647F", "#E2A36B"), border = NA, xlab = "Requests next hour",
+   ylab = "Probability", ylim = c(0, .34))
+points(rate_pos[1, ], sapply(rate_k, function(k) mean(next_hour == k)), pch = 19)
+legend("topright", c("Predictive", "Fixed rate", "Simulation"),
+       pch = c(15, 15, 19), col = c("#18647F", "#E2A36B", "black"), bty = "n")
+```
+
+The predictive mean is $23/12$. Total variance gives the same number
+plus $23/12^2$, the posterior variance of the rate. The fixed-rate
+Poisson calculation leaves out that second source of variation.
+
 # Section 2.3 — One-Parameter Exponential Families
 
 **Concept.** In a natural conjugate update, the sample adds sufficient
@@ -242,5 +354,10 @@ legend("topright", c("Posterior", "Prior"), col = c("#0072B2", "grey35"),
 The evidence needs the base-density terms as well as the normalizer
 ratio. **Extension:** update sequentially with `(0)` and then `(1,2)`;
 reverse the batches and verify the same final information coordinates.
+
+---
+
+[Worked example index](../practice.html) ·
+[Separate handout — Incident rates and unequal exposure](homework-02.html)
 
 R `r getRversion()` · BayesComp `r utils::packageVersion('BayesComp')`

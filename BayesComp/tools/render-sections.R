@@ -13,7 +13,7 @@ if (length(missing)) {
 
 homework_names <- sub("^section-", "homework-", section_dirs)
 homework <- file.path(section_dirs, paste0(homework_names, ".Rmd"))
-sources <- c(companions, homework[file.exists(homework)])
+sources <- c(companions, homework[file.exists(homework)], "practice.Rmd")
 
 render <- "rmarkdown::render(commandArgs(trailingOnly = TRUE)[1])"
 for (source in sources) {
@@ -22,5 +22,13 @@ for (source in sources) {
   ))
   if (result != 0L) {
     stop("Rendering failed for ", source, call. = FALSE)
+  }
+  # Printed R output can have padded headings and blank lines after "##".
+  html <- sub("[.]Rmd$", ".html", source)
+  lines <- readLines(html, warn = FALSE, encoding = "UTF-8")
+  output <- grepl("^(<pre><code>)?##", lines)
+  if (any(output)) {
+    lines[output] <- sub("[[:blank:]]+$", "", lines[output])
+    writeLines(lines, html, useBytes = TRUE)
   }
 }

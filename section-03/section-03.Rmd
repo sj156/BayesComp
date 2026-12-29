@@ -120,6 +120,192 @@ hyperparameters fixed. Compare the change in `bn` and both probabilities.
 Treat the latter as a sensitivity calculation, not independent prior evidence
 learned before these same data were observed.
 
+# Worked example — Predicting one more observation {#practice-03}
+
+## Predict one observation when the variance is known {#hw03-q1}
+
+*Fall 2026 · HW 3, Q1*
+
+How much uncertainty does a forecast lose when it fixes the unknown mean?
+Given $\mu$, the observations $X_1,\ldots,X_n$ and the future observation
+$Y=X_{n+1}$ are independent $N(\mu,\sigma^2)$ draws. Take $\sigma^2>0$
+as known and use $\mu\sim N(\mu_0,\sigma^2/\kappa_0)$ with $\kappa_0>0$.
+For data $x^n$ with mean $\bar x_n$, the posterior is
+$$
+\mu\mid x^n,\sigma^2\sim N(\mu_n,\sigma^2/\kappa_n),\qquad
+\kappa_n=\kappa_0+n,\qquad
+\mu_n=\frac{\kappa_0\mu_0+n\bar x_n}{\kappa_n}.
+$$
+
+
+**Integrating the mean.** Write $v=\sigma^2$. The two normalized densities
+in the predictive integral are
+$$
+p(y\mid\mu,v)=\frac{\exp\{-(y-\mu)^2/(2v)\}}{\sqrt{2\pi v}},\qquad
+p(\mu\mid x^n,v)=\sqrt{\frac{\kappa_n}{2\pi v}}
+\exp\{-\kappa_n(\mu-\mu_n)^2/(2v)\}.
+$$
+In their product, the coefficients of $\mu^2$ and $\mu$ in the sum of
+squares are $A=1+\kappa_n$ and $-2(y+\kappa_n\mu_n)$. Thus
+$$
+(y-\mu)^2+\kappa_n(\mu-\mu_n)^2=A(\mu-m_*)^2+C_*,
+$$
+where $m_*=(y+\kappa_n\mu_n)/A$ and
+$C_*=y^2+\kappa_n\mu_n^2-Am_*^2=\kappa_n(y-\mu_n)^2/A$.
+The Gaussian integral in $\mu$ supplies the factor $\sqrt{2\pi v/A}$.
+Writing $c=1+1/\kappa_n$ gives
+$$
+p(y\mid x^n,v)=\frac{\sqrt{\kappa_n}}{2\pi v}
+\sqrt{\frac{2\pi v}{A}}\exp\{-C_* /(2v)\}
+=\frac{\exp\{-(y-\mu_n)^2/(2cv)\}}{\sqrt{2\pi cv}}.
+$$
+
+The predictive law is $N(\mu_n,cv)$. Its variance is the sum of sampling
+noise $v$ and posterior variance $v/\kappa_n$ in the mean. For the four
+observations below, $\bar x_n=1$, $\kappa_n=5$ and $\mu_n=0.8$.
+Fixing $\mu=0.8$ would give variance 4 and omit another 0.8.
+
+**Simulation check.** Each of 10,000 independent replicates draws one
+mean and then one observation. The sample variance uses denominator
+$B-1$. The last column measures the simulation error in units of its
+Monte Carlo standard error, using the normal sampling law.
+
+```{r hw03-q1-known-variance}
+hw3_x <- c(-1, 0, 2, 3)
+hw3_mu0 <- 0
+hw3_k0 <- 1
+hw3_sigma2 <- 4
+hw3_B <- 10000L
+stopifnot(all(is.finite(hw3_x)), hw3_k0 > 0, hw3_sigma2 > 0)
+set.seed(31001)
+hw3_n <- length(hw3_x)
+hw3_kn <- hw3_k0 + hw3_n
+hw3_mn <- (hw3_k0 * hw3_mu0 + sum(hw3_x)) / hw3_kn
+hw3_c <- 1 + 1 / hw3_kn
+hw3_mu <- rnorm(hw3_B, hw3_mn, sqrt(hw3_sigma2 / hw3_kn))
+hw3_y <- rnorm(hw3_B, hw3_mu, sqrt(hw3_sigma2))
+
+hw3_compare <- function(y, center, variance, kurtosis) {
+  B <- length(y)
+  exact <- c(center, variance)
+  simulated <- c(mean(y), var(y))
+  se <- c(sqrt(variance / B),
+          variance * sqrt((kurtosis - (B - 3) / (B - 1)) / B))
+  data.frame(moment = c("Mean", "Variance"), exact, simulated,
+             MCSE = se, error_in_MCSE = (simulated - exact) / se)
+}
+hw3_known <- hw3_compare(hw3_y, hw3_mn, hw3_c * hw3_sigma2, kurtosis = 3)
+knitr::kable(hw3_known, digits = 4)
+stopifnot(max(abs(hw3_known$error_in_MCSE)) < 5)
+```
+
+The two estimates differ from their targets by at most
+`r round(max(abs(hw3_known$error_in_MCSE)), 2)` Monte Carlo standard
+errors. The precision of the simulation improves with more replicates.
+The missing variance in a forecast that fixes $\mu$ stays at 0.8.
+
+## Predict the same observation when the variance is unknown {#hw03-q2}
+
+*Fall 2026 · HW 3, Q2*
+
+We retain the [Gaussian sampling model and mean update](#hw03-q1).
+Now let $\sigma^2\sim\operatorname{InvGam}(\nu_0/2,\nu_0\sigma_0^2/2)$
+and $\mu\mid\sigma^2\sim N(\mu_0,\sigma^2/\kappa_0)$.
+The inverse-gamma density with shape $a>0$ and scale $b>0$ is
+$b^a v^{-(a+1)}e^{-b/v}/\Gamma(a)$ for $v>0$.
+The variance update gives $\sigma^2\mid x^n\sim\operatorname{InvGam}(\nu_n/2,S_n/2)$, where
+$$
+\nu_n=\nu_0+n,\qquad
+S_n=\nu_0\sigma_0^2+\sum_i(x_i-\bar x_n)^2+
+\frac{\kappa_0 n}{\kappa_n}(\bar x_n-\mu_0)^2.
+$$
+
+
+**Integrating the variance.** The inverse-gamma density integrates to
+one, so dividing by its normalizing constant gives
+$\int_0^\infty v^{-(a+1)}e^{-b/v}\,dv=\Gamma(a)/b^a$.
+Let $a=\nu_n/2$, $b=S_n/2$. The first calculation gives
+$Y\mid x^n,v\sim N(\mu_n,cv)$. Multiplying by the posterior density
+of $v$ adds $1/2$ to the shape and $(y-\mu_n)^2/(2c)$ to the scale.
+With $a_*=a+1/2$ and $b_*=b+(y-\mu_n)^2/(2c)$, integration gives
+$$
+p(y\mid x^n)=\frac{b^a}{\Gamma(a)\sqrt{2\pi c}}
+\frac{\Gamma(a_*)}{b_*^{a_*}}.
+$$
+Factoring $b$ out of $b_*$ and setting $s^2=cS_n/\nu_n$ gives
+$$
+p(y\mid x^n)=
+\frac{\Gamma((\nu_n+1)/2)}{\Gamma(\nu_n/2)\sqrt{\nu_n\pi}\,s}
+\left[1+\frac{(y-\mu_n)^2}{\nu_n s^2}\right]^{-(\nu_n+1)/2}.
+$$
+This is a Student distribution with $\nu_n$ degrees of freedom,
+location $\mu_n$ and scale $s$.
+
+**Variance and scale.** Multiplying the inverse-gamma kernel by $v$
+lowers its shape by one. For $\nu_n>2$,
+$$
+E(v\mid x^n)=\frac{b^a}{\Gamma(a)}\frac{\Gamma(a-1)}{b^{a-1}}
+=\frac{b}{a-1}=\frac{S_n}{\nu_n-2}.
+$$
+The conditional predictive mean $\mu_n$ is constant in $v$. Total
+variance therefore gives
+$\operatorname{Var}(Y\mid x^n)=cE(v\mid x^n)=\nu_n s^2/(\nu_n-2)$.
+Here $\nu_0=4$, $\sigma_0^2=4$ and the centered sum of squares is 10.
+Hence $\nu_n=8$, $S_n=16+10+0.8=26.8$, $s^2=4.02$ and the predictive
+variance is 5.36.
+
+**Composition check.** In each replicate we draw a precision using the
+Gamma **rate** $S_n/2$, then use its reciprocal for both normal draws.
+The variance estimate is noisier under the Student law. With $\nu_n>4$,
+its kurtosis is $3+6/(\nu_n-4)$. For either law the variance of the
+sample variance is $V^2\{K-(B-3)/(B-1)\}/B$, with predictive variance
+$V$ and kurtosis $K$.
+
+```{r hw03-q2-unknown-variance}
+hw3_nu0 <- 4
+hw3_sigma0_sq <- 4
+hw3_nu <- hw3_nu0 + hw3_n
+hw3_S <- hw3_nu0 * hw3_sigma0_sq + sum((hw3_x - mean(hw3_x))^2) +
+  hw3_k0 * hw3_n / hw3_kn * (mean(hw3_x) - hw3_mu0)^2
+hw3_scale <- sqrt(hw3_c * hw3_S / hw3_nu)
+hw3_var <- hw3_c * hw3_S / (hw3_nu - 2)
+stopifnot(hw3_nu > 4, abs(hw3_var - 5.36) < 1e-10)
+
+set.seed(31002)
+hw3_v <- 1 / rgamma(hw3_B, shape = hw3_nu / 2, rate = hw3_S / 2)
+hw3_mu_v <- rnorm(hw3_B, hw3_mn, sqrt(hw3_v / hw3_kn))
+hw3_y_v <- rnorm(hw3_B, hw3_mu_v, sqrt(hw3_v))
+hw3_unknown <- hw3_compare(hw3_y_v, hw3_mn, hw3_var,
+                           kurtosis = 3 + 6 / (hw3_nu - 4))
+knitr::kable(hw3_unknown, digits = 4)
+stopifnot(max(abs(hw3_unknown$error_in_MCSE)) < 5)
+```
+
+Both estimates are within one Monte Carlo standard error of their
+targets. The two predictive distributions have the same center. A difference in spread is much easier to see in the tails.
+
+```{r hw03-predictive-tails, fig.cap="Probability that a future reading misses the common center 0.8 by more than the indicated distance. The vertical axis uses a logarithmic scale."}
+hw3_d <- seq(0, 8, length.out = 321)
+hw3_tail <- cbind(
+  plug_in = 2 * pnorm(-hw3_d / sqrt(hw3_sigma2)),
+  known = 2 * pnorm(-hw3_d / sqrt(hw3_c * hw3_sigma2)),
+  unknown = 2 * pt(-hw3_d / hw3_scale, df = hw3_nu)
+)
+hw3_colors <- c("grey45", "#0072B2", "#B74410")
+matplot(hw3_d, hw3_tail, type = "l", lwd = 2, lty = c(3, 2, 1),
+        col = hw3_colors, log = "y", xlab = "Distance from 0.8",
+        ylab = "Probability of a larger absolute error")
+legend("bottomleft", c("Mean fixed at 0.8, variance 4", "Known variance 4",
+                        "Unknown variance"), lty = c(3, 2, 1), lwd = 2,
+       col = hw3_colors, bty = "n", cex = .85)
+```
+
+At a distance of 6, the probabilities for known and unknown variance are
+`r sprintf("%.2f%%", 100 * hw3_tail[hw3_d == 6, "known"])` and
+`r sprintf("%.2f%%", 100 * hw3_tail[hw3_d == 6, "unknown"])`.
+One common posterior mean can support quite different forecasts of
+large errors.
+
 # Section 3.2 — Prior Specification for Gaussian Models
 
 **Concept.** A prior's mean and variance can leave important features of its
@@ -313,6 +499,291 @@ to about 17.1.
 
 **Extension.** Refit using a half-normal prior with scale 10 for $\tau$. Compare the
 A and G intervals and their joint comparison with the inverse-gamma fit.
+
+# Worked example — Partial pooling within and across groups {#worked-gaussian-groups}
+
+## How much should each group borrow? {#hw04-q1}
+
+*Fall 2026 · HW 4, Q1*
+
+We extend the [school model](#from-an-observed-coaching-estimate-to-a-school-effect)
+to unknown within-group variance. Write $D$ for all observations and
+$\theta=(\theta_1,\ldots,\theta_J)$. Assume conditional independence
+within each layer of
+$$
+X_{ij}\mid\theta_j,\sigma^2\sim N(\theta_j,\sigma^2),\qquad
+\theta_j\mid\eta,\tau^2\sim N(\eta,\tau^2).
+$$
+We use independent priors $\eta\sim N(m_0,A_0)$,
+$\sigma^2\sim\operatorname{InvGam}(a_\sigma,b_\sigma)$ and
+$\tau^2\sim\operatorname{InvGam}(a_\tau,b_\tau)$, with positive variances,
+shapes and scales. Here are the exact summaries from 12 simulated groups.
+The column `q` contains $q_j=\sum_i(x_{ij}-\bar x_j)^2$.
+
+```{r hw04-q1-group-summaries}
+hw4_groups <- data.frame(
+  group = 1:12,
+  n = c(4, 6, 8, 10, 12, 16, 20, 25, 30, 40, 50, 60),
+  xbar = c(58.10, 64.99, 71.54, 65.30, 61.45, 73.13,
+           69.04, 81.86, 63.42, 86.97, 57.58, 66.55),
+  q = c(166.24, 409.58, 317.75, 628.10, 595.30, 1046.47,
+        2604.19, 2891.78, 1649.57, 4996.89, 4984.69, 5212.34)
+)
+stopifnot(sum(hw4_groups$n) == 281, all(hw4_groups$q >= 0))
+hw4_fixed <- c(eta = 70, sigma2 = 100, tau2 = 25)
+hw4_sigma_prior <- c(shape = 3, scale = 200)
+hw4_tau_prior <- c(shape = 3, scale = 50)
+```
+
+**What the data contribute.** Within group $j$, the deviations from
+$\bar x_j$ sum to zero. Expanding the squared residuals about this mean
+leaves $q_j+n_j(\bar x_j-\theta_j)^2$. With $N=\sum_j n_j$,
+$$
+p(D\mid\theta,\sigma^2)=(2\pi\sigma^2)^{-N/2}
+\exp\left[-\frac{\sum_j\{q_j+n_j(\bar x_j-\theta_j)^2\}}{2\sigma^2}\right].
+$$
+The $q_j$ disappear from the update of the means. They are essential
+for estimating $\sigma^2$ because two groups with the same size and
+average can have quite different internal spread.
+
+**Updating the means.** A normal kernel with log density
+$-Pz^2/2+hz+\mathrm{constant}$ has mean $h/P$ and variance $1/P$.
+For $\theta_j$, the likelihood and prior supply
+$P_j=n_j/\sigma^2+1/\tau^2$ and
+$h_j=n_j\bar x_j/\sigma^2+\eta/\tau^2$. Thus
+$$
+\theta_j\mid\eta,\sigma^2,\tau^2,D\sim N(\theta_j^\star,1/P_j),
+\qquad \theta_j^\star=w_j\bar x_j+(1-w_j)\eta,\qquad
+w_j=\frac{n_j\tau^2}{n_j\tau^2+\sigma^2}.
+$$
+Increasing $\sigma^2$ reduces the precision of a group's data and
+increases pooling. For $\eta$, the $J$ group effects contribute equal
+precision $1/\tau^2$. Including the prior gives
+$$
+P_\eta=\frac{1}{A_0}+\frac{J}{\tau^2},\qquad
+\eta\mid\theta,\sigma^2,\tau^2,D\sim N\left(
+\frac{m_0/A_0+\sum_j\theta_j/\tau^2}{P_\eta},\frac{1}{P_\eta}\right).
+$$
+
+**Updating the variances.** The density of
+$\operatorname{InvGam}(a,b)$ is proportional to $v^{-(a+1)}e^{-b/v}$
+for $v>0$. Each normal observation adds $1/2$ to the shape and half
+its squared residual to the scale. In the full conditionals, the
+residuals come from different layers.
+$$
+\begin{aligned}
+\sigma^2\mid\theta,\eta,\tau^2,D &\sim
+\operatorname{InvGam}\left(a_\sigma+\frac N2,\,
+ b_\sigma+\frac12\sum_j\{q_j+n_j(\bar x_j-\theta_j)^2\}\right),\\
+\tau^2\mid\theta,\eta,\sigma^2,D &\sim
+\operatorname{InvGam}\left(a_\tau+\frac J2,\,
+ b_\tau+\frac12\sum_j(\theta_j-\eta)^2\right).
+\end{aligned}
+$$
+
+The next calculation fixes $\eta=70$, $\sigma^2=100$ and $\tau^2=25$
+to obtain $\theta^\star$. Substituting these group means gives one full
+conditional for each variance.
+
+```{r hw04-q1-shrinkage, fig.cap="Each segment links a group average to its conditional mean. The dashed line marks the common center of 70. Group sizes increase from left to right."}
+hw4_eta <- hw4_fixed[["eta"]]
+hw4_weight <- with(hw4_groups, n / (n + hw4_fixed[["sigma2"]] /
+                                         hw4_fixed[["tau2"]]))
+hw4_star <- hw4_eta + hw4_weight * (hw4_groups$xbar - hw4_eta)
+hw4_resid <- with(hw4_groups, sum(q + n * (xbar - hw4_star)^2))
+hw4_sigma_post <- hw4_sigma_prior + c(sum(hw4_groups$n), hw4_resid) / 2
+hw4_tau_post <- hw4_tau_prior +
+  c(nrow(hw4_groups), sum((hw4_star - hw4_eta)^2)) / 2
+knitr::kable(rbind(sigma_squared = hw4_sigma_post, tau_squared = hw4_tau_post),
+             digits = 3)
+
+with(hw4_groups, {
+  plot(group, xbar, type = "n", ylim = c(55, 94), xaxt = "n",
+       xlab = "Group", ylab = "Mean score")
+  axis(1, at = group)
+  abline(h = hw4_eta, lty = 2, col = "grey45")
+  segments(group, xbar, group, hw4_star, col = "grey50", lwd = 2)
+  points(group, xbar, pch = 21, bg = "white", cex = 1.2)
+  points(group, hw4_star, pch = 19, col = "#0072B2")
+})
+legend("topleft", c("Group average", "Conditional mean"), horiz = TRUE,
+       pch = c(1, 19), col = c("black", "#0072B2"), bty = "n")
+```
+
+The fraction of the original gap removed is $1-w_j=4/(n_j+4)$.
+It falls from 50% for group 1 to 6.25% for group 12. The *length*
+of a segment also depends on the initial distance from 70.
+
+**Sampling the between-group standard deviation.** Keeping
+$\theta^\star$ and $\eta$ fixed gives $V=\tau^2$ the conditional
+inverse-gamma shape $a=9$ and scale
+$b=`r round(hw4_tau_post[["scale"]], 3)`$.
+The reciprocal $G=1/V$ has Gamma shape $a$ and **rate** $b$.
+For $t>0$, taking a reciprocal reverses the inequality, so
+$$
+F_\tau(t)=P(G\ge t^{-2})=1-F_G(t^{-2}),\qquad
+F_\tau^{-1}(u)=\{F_G^{-1}(1-u)\}^{-1/2}.
+$$
+R's upper-tail option evaluates both expressions directly. The empirical
+CDF can be checked on both sides of every jump.
+
+```{r hw04-q1-inverse-cdf, fig.cap="The empirical CDF from 10,000 uniform draws and the exact conditional CDF of the standard deviation nearly coincide."}
+hw4_a <- hw4_tau_post[["shape"]]
+hw4_b <- hw4_tau_post[["scale"]]
+hw4_F <- function(t) pgamma(1 / t^2, shape = hw4_a, rate = hw4_b,
+                            lower.tail = FALSE)
+set.seed(34001)
+hw4_u <- runif(10000)
+hw4_tau <- 1 / sqrt(qgamma(hw4_u, shape = hw4_a, rate = hw4_b,
+                           lower.tail = FALSE))
+hw4_prob <- hw4_F(sort(hw4_tau))
+hw4_rank <- seq_along(hw4_tau)
+hw4_gap <- max(hw4_rank / length(hw4_tau) - hw4_prob,
+               hw4_prob - (hw4_rank - 1) / length(hw4_tau))
+stopifnot(max(abs(hw4_F(hw4_tau) - hw4_u)) < 1e-10)
+plot(ecdf(hw4_tau), do.points = FALSE, verticals = TRUE, main = "",
+     col = "#0072B2", lwd = 2, xlab = expression(tau),
+     ylab = "Cumulative probability")
+curve(hw4_F(x), add = TRUE, n = 500, col = "#B74410", lwd = 2, lty = 2)
+legend("bottomright", c("Empirical", "Exact"), lty = 1:2, lwd = 2,
+       col = c("#0072B2", "#B74410"), bty = "n")
+```
+
+The largest gap is `r round(hw4_gap, 4)` on the probability scale.
+This checks sampling from a single full conditional. A marginal
+posterior for $\tau$ would also average over the unknown effects and
+their center.
+
+## What makes two classes in one school dependent? {#hw04-q2}
+
+*Fall 2026 · HW 4, Q2*
+
+Student $i$ belongs to class $j$ in school $k$. We assume conditional
+independence within each layer and take $\eta$ and all three positive
+variances as known.
+$$
+X_{ijk}\mid\theta_{jk}\sim N(\theta_{jk},\sigma^2),\qquad
+\theta_{jk}\mid\mu_k\sim N(\mu_k,\tau_{\mathrm{class}}^2),\qquad
+\mu_k\sim N(\eta,\tau_{\mathrm{school}}^2).
+$$
+Let $D$ denote all scores, $y_{jk}=\bar x_{jk}$ and
+$v_{jk}=\tau_{\mathrm{class}}^2+\sigma^2/n_{jk}$.
+The data contain one row per simulated class.
+
+```{r hw04-q2-class-summaries}
+hw4_classes <- data.frame(
+  school = rep(1:4, each = 3),
+  class = rep(1:3, times = 4),
+  n = c(5, 12, 25, 8, 16, 32, 6, 18, 40, 10, 20, 50),
+  y = c(61.25, 60.48, 73.84, 99.13, 107.73, 105.08,
+        61.00, 68.18, 70.47, 86.74, 79.92, 71.40)
+)
+stopifnot(sum(hw4_classes$n) == 242,
+          all(table(hw4_classes$school, hw4_classes$class) == 1))
+hw4_known <- c(eta = 70, sigma2 = 100, class_var = 25, school_var = 100)
+hw4_B <- 10000L
+```
+
+**Dependence before observing the scores.** Write
+$X_{ijk}=\eta+u_k+b_{jk}+e_{ijk}$ with independent, centered school,
+class and student effects of variances $\tau_{\mathrm{school}}^2$,
+$\tau_{\mathrm{class}}^2$ and $\sigma^2$. A score has variance
+$100+25+100=225$. Only shared terms contribute to covariance.
+
+| Two different students | Shared terms | Covariance |
+|:---|:---|---:|
+| Same class | School and class | 125 |
+| Different classes in the same school | School | 100 |
+| Different schools | None | 0 |
+
+**Recovering the school means.** Averaging within a class gives
+$y_{jk}=\mu_k+b_{jk}+\bar e_{jk}$. Conditional on $\mu_k$, the last
+two terms are independent normals of variances
+$\tau_{\mathrm{class}}^2$ and $\sigma^2/n_{jk}$. Thus
+$y_{jk}\mid\mu_k\sim N(\mu_k,v_{jk})$. Combining independent class
+averages with the school prior adds their precisions. Completing the
+square yields $\mu_k\mid D\sim N(M_k,V_k)$ with
+$$
+V_k=\left(\frac{1}{\tau_{\mathrm{school}}^2}
+          +\sum_j\frac{1}{v_{jk}}\right)^{-1},\qquad
+M_k=V_k\left(\frac{\eta}{\tau_{\mathrm{school}}^2}
+          +\sum_j\frac{y_{jk}}{v_{jk}}\right).
+$$
+
+```{r hw04-q2-school-update}
+hw4_s2 <- hw4_known[["sigma2"]]
+hw4_class_var <- hw4_known[["class_var"]]
+hw4_school_var <- hw4_known[["school_var"]]
+hw4_k <- hw4_classes$school
+hw4_v <- hw4_class_var + hw4_s2 / hw4_classes$n
+hw4_V <- 1 / (1 / hw4_school_var + tapply(1 / hw4_v, hw4_k, sum))
+hw4_M <- hw4_V * (hw4_known[["eta"]] / hw4_school_var +
+                     tapply(hw4_classes$y / hw4_v, hw4_k, sum))
+knitr::kable(data.frame(school = 1:4, mean = hw4_M, variance = hw4_V),
+             digits = 3, row.names = FALSE)
+```
+
+**Recovering class means.** At fixed $\mu_k$, the preceding two-level
+calculation gives independent conditional normal draws of the form
+$$
+\theta_{jk}= w_{jk}y_{jk}+(1-w_{jk})\mu_k+\epsilon_{jk},\qquad
+\epsilon_{jk}\sim N(0,C_{jk}),
+$$
+where $w_{jk}=\tau_{\mathrm{class}}^2/v_{jk}$ and
+$C_{jk}=(n_{jk}/\sigma^2+1/\tau_{\mathrm{class}}^2)^{-1}$.
+The errors are independent of the school draw. Averaging over that
+draw gives
+$$
+\begin{aligned}
+E(\theta_{jk}\mid D)&=w_{jk}y_{jk}+(1-w_{jk})M_k,\\
+\operatorname{Var}(\theta_{jk}\mid D)&=C_{jk}+(1-w_{jk})^2V_k,\\
+\operatorname{Cov}(\theta_{jk},\theta_{\ell k}\mid D)
+&=(1-w_{jk})(1-w_{\ell k})V_k,\qquad j\ne\ell .
+\end{aligned}
+$$
+
+Each of the 10,000 independent rows below contains four school draws.
+Indexing those columns by school creates the shared part of all 12
+class draws. The comparison uses classes 1 and 2 in school 1.
+
+```{r hw04-q2-joint-draws, fig.cap="The first 1,000 paired class means in school 1. The cross marks the analytical posterior means. The shared school draw induces a weak positive association."}
+hw4_w <- hw4_class_var / hw4_v
+hw4_C <- 1 / (hw4_classes$n / hw4_s2 + 1 / hw4_class_var)
+hw4_center <- hw4_w * hw4_classes$y + (1 - hw4_w) * hw4_M[hw4_k]
+hw4_variance <- hw4_C + (1 - hw4_w)^2 * hw4_V[hw4_k]
+hw4_cov12 <- (1 - hw4_w[1]) * (1 - hw4_w[2]) * hw4_V[1]
+
+set.seed(34002)
+hw4_school_draws <- sapply(1:4, function(k) {
+  rnorm(hw4_B, hw4_M[k], sqrt(hw4_V[k]))
+})
+hw4_class_draws <- sapply(1:12, function(j) {
+  center <- hw4_w[j] * hw4_classes$y[j] +
+    (1 - hw4_w[j]) * hw4_school_draws[, hw4_k[j]]
+  rnorm(hw4_B, center, sqrt(hw4_C[j]))
+})
+hw4_pair <- hw4_class_draws[, 1:2]
+hw4_cov <- cov(hw4_pair)
+hw4_check <- data.frame(
+  moment = c("Mean 1", "Mean 2", "Variance 1", "Variance 2", "Covariance"),
+  theory = c(hw4_center[1:2], hw4_variance[1:2], hw4_cov12),
+  simulated = c(colMeans(hw4_pair), diag(hw4_cov), hw4_cov[1, 2])
+)
+knitr::kable(hw4_check, digits = 3, row.names = FALSE)
+hw4_cov_se <- sqrt((prod(hw4_variance[1:2]) + hw4_cov12^2) / (hw4_B - 1))
+stopifnot(abs(hw4_cov[1, 2] - hw4_cov12) < 5 * hw4_cov_se)
+plot(hw4_pair[1:1000, ], pch = 16, cex = .7, col = "#0072B250", asp = 1,
+     xlab = "School 1, class 1 mean", ylab = "School 1, class 2 mean")
+points(hw4_center[1], hw4_center[2], pch = 3, lwd = 3, cex = 1.5,
+       col = "#B74410")
+```
+
+The posterior correlation is only
+`r round(hw4_cov12 / sqrt(prod(hw4_variance[1:2])), 3)`.
+A high school draw raises both conditional means, while each class
+retains its own independent variation. Redrawing the school mean
+separately for each class would erase this covariance without changing
+either marginal distribution.
 
 # Section 3.4 — Multivariate Gaussian Geometry and Inference
 
@@ -558,5 +1029,133 @@ These calculations are specific to $p=2$. Uniformity over a larger space of
 correlation matrices does not make each marginal correlation uniform.
 **Extension:** select a shape $h_0$ so that $P(|\rho|>0.8)=0.1$ by solving
 `2*pbeta(.1,h0,h0)-.1=0` with `uniroot` on `[1,2]`.
+
+# Worked example — Updating a covariance matrix from summaries {#worked-gaussian-covariance}
+
+## How does disagreement about the mean affect covariance? {#hw04-q3}
+
+*Fall 2026 · HW 4, Q3*
+
+In the [normal–inverse-Wishart example](#printed-data-and-conjugate-update),
+the update uses both the centered scatter and the distance between
+centers. A trace calculation shows exactly how both arise.
+
+Given $\mu,\Sigma$, let $X_1,\ldots,X_n$ be independent $N_p(\mu,\Sigma)$
+draws. The prior is $\mu\mid\Sigma\sim N_p(m_0,\Sigma/\kappa_0)$ and
+$\Sigma\sim\operatorname{IW}_p(\nu_0,S_0)$, with $\kappa_0>0$,
+$\nu_0>p-1$ and $\Sigma,S_0$ positive definite. Its density satisfies
+$$
+p(\Sigma)\propto |\Sigma|^{-(\nu_0+p+1)/2}
+\exp\left\{-\frac12\operatorname{tr}(S_0\Sigma^{-1})\right\}.
+$$
+We write $A_n=\sum_i(x_i-\bar x_n)(x_i-\bar x_n)^\top$ for the scatter
+matrix.
+
+
+**Reducing the likelihood to a trace.** The diagonal sum gives
+$\operatorname{tr}(BC)=\sum_{i,j}B_{ij}C_{ji}=\operatorname{tr}(CB)$.
+The trace of the scalar $u^\top H u$ is the scalar itself, so cycling
+$u^\top$ to the end gives $\operatorname{tr}(Huu^\top)$.
+Write $x_i-\mu=(x_i-\bar x_n)+(\bar x_n-\mu)$. The two cross terms
+sum to zero. The likelihood becomes
+$$
+L(\mu,\Sigma)=(2\pi)^{-np/2}|\Sigma|^{-n/2}
+\exp\left[-\frac12\operatorname{tr}\left\{
+\Sigma^{-1}[A_n+n(\bar x_n-\mu)(\bar x_n-\mu)^\top]\right\}\right].
+$$
+For fixed $n$, $(\bar x_n,A_n)$ are sufficient. The scatter $A_n$
+is the sum of outer products before division by $n-1$.
+
+**Completing the matrix square.** Define
+$\kappa_n=\kappa_0+n$, $m_n=(\kappa_0m_0+n\bar x_n)/\kappa_n$
+and $\delta=\bar x_n-m_0$. Expanding both sides gives
+$$
+\begin{aligned}
+&n(\bar x_n-\mu)(\bar x_n-\mu)^\top+
+  \kappa_0(\mu-m_0)(\mu-m_0)^\top\\
+&\quad=\kappa_n(\mu-m_n)(\mu-m_n)^\top+
+\frac{\kappa_0 n}{\kappa_n}\delta\delta^\top .
+\end{aligned}
+$$
+The cross terms cancel because $n(\bar x_n-m_n)+\kappa_0(m_0-m_n)=0$.
+The last term adds scale in the direction of prior–data disagreement.
+It vanishes when both centers coincide. Opposite component signs of
+$\delta$ can reduce an off-diagonal entry.
+
+**Factoring the posterior.** The likelihood, conditional mean prior and
+covariance prior contribute determinant powers $-n/2$, $-1/2$ and
+$-(\nu_0+p+1)/2$. Define
+$$
+\nu_n=\nu_0+n,\qquad S_n=S_0+A_n+
+\frac{\kappa_0 n}{\kappa_n}\delta\delta^\top .
+$$
+The first factor below is the normalized density of
+$\mu\mid\Sigma,x^n\sim N_p(m_n,\Sigma/\kappa_n)$. Removing its
+$|\Sigma|^{-1/2}$ leaves the kernel of
+$\Sigma\mid x^n\sim\operatorname{IW}_p(\nu_n,S_n)$.
+$$
+\begin{aligned}
+p(\mu,\Sigma\mid x^n)&\propto
+\left(\frac{\kappa_n}{2\pi}\right)^{p/2}|\Sigma|^{-1/2}
+\exp\left[-\frac{\kappa_n}{2}(\mu-m_n)^\top\Sigma^{-1}(\mu-m_n)\right]\\
+&\quad\times|\Sigma|^{-(\nu_n+p+1)/2}
+\exp\left[-\frac12\operatorname{tr}(S_n\Sigma^{-1})\right].
+\end{aligned}
+$$
+
+**Numerical update.** The simulated bivariate sample supplies only
+$n,\bar x_n,A_n$. The sum $S_n$ is positive definite because $S_0$
+is positive definite and the other two terms are positive semidefinite.
+A lower Cholesky factor $L$ provides a numerical check of $LL^\top=S_n$.
+
+```{r hw04-q3-bivariate-scatter}
+hw4_n <- 30L
+hw4_xbar <- c(1.32, -1.26)
+hw4_A <- matrix(c(62.27, 11.18, 11.18, 22.60), 2, 2)
+hw4_p <- 2L
+hw4_k0 <- 2
+hw4_m0 <- c(0, 0)
+hw4_nu0 <- 5
+hw4_S0 <- diag(hw4_p)
+stopifnot(isSymmetric(hw4_A), nrow(hw4_A) == length(hw4_xbar),
+          hw4_nu0 > hw4_p - 1, hw4_k0 > 0)
+hw4_kn <- hw4_k0 + hw4_n
+hw4_mn <- (hw4_k0 * hw4_m0 + hw4_n * hw4_xbar) / hw4_kn
+hw4_nun <- hw4_nu0 + hw4_n
+hw4_Sn <- hw4_S0 + hw4_A +
+  hw4_k0 * hw4_n / hw4_kn * tcrossprod(hw4_xbar - hw4_m0)
+hw4_L <- t(chol(hw4_Sn))
+stopifnot(isTRUE(all.equal(tcrossprod(hw4_L), hw4_Sn)),
+          hw4_nun > hw4_p + 1)
+list(kappa_n = hw4_kn, m_n = hw4_mn, nu_n = hw4_nun, S_n = hw4_Sn,
+     L = hw4_L, posterior_mean_covariance = hw4_Sn / (hw4_nun - hw4_p - 1))
+```
+
+Here $\nu_n=35>p+1=3$, so the covariance mean exists and equals
+$S_n/32$. The data contribute 30 units of weight to the posterior
+center and the prior contributes two. The posterior center lies
+$30/32$ of the way from $m_0$ to $\bar x_n$.
+
+```{r hw04-q3-centers, fig.cap="The posterior center lies close to the sample mean. The second panel enlarges that end of the same segment.", fig.height=3.8, fig.width=8}
+hw4_centers <- rbind(hw4_m0, hw4_mn, hw4_xbar)
+hw4_cols <- c("grey30", "#0072B2", "#B74410")
+par(mfrow = c(1, 2), mar = c(4, 4, 2.3, 1))
+for (zoom in c(FALSE, TRUE)) {
+  lim <- if (zoom) c(1.15, 1.4) else c(-.16, 1.54)
+  plot(hw4_centers, type = "n", xlim = lim, ylim = -rev(lim), asp = 1,
+       xlab = "Coordinate 1", ylab = "Coordinate 2",
+       main = if (zoom) "Near the sample mean" else "Three centers")
+  lines(hw4_centers[c(1, 3), ], col = "grey50", lty = 2)
+  points(hw4_centers, pch = c(0, 19, 4), col = hw4_cols, cex = 1.2, lwd = 2)
+  text(hw4_centers, labels = c("Prior", "Posterior", "Sample"),
+       pos = c(4, 2, 1), col = hw4_cols, cex = .9)
+}
+par(mfrow = c(1, 1))
+```
+
+---
+
+[Worked example index](../practice.html) ·
+[Separate handout — Partial pooling of calibration offsets](homework-03.html)
 
 R `r getRversion()` · BayesComp `r utils::packageVersion('BayesComp')`

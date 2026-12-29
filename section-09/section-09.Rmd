@@ -261,4 +261,196 @@ answer
 
 **Explore.** Relabel every allocation and check the three summaries. Then change the prior scale for the component means to see which summaries are most sensitive to separation.
 
+# Worked example — Two samplers for a cancellation contrast {#practice-09}
+
+## Can a latent normal replace a Metropolis proposal? {#hw09-q1c}
+
+*Fall 2026 · HW 9, Q1(c)*
+
+In [Section 8](../section-08/section-08.html#hw09-q1) cancellation
+probabilities were $p(x_i;\beta)=\Phi(\eta_i)$ with
+$\eta_i=\beta_0+\beta_1 x_i$, design rows $(1,x_i)$ and
+$\beta\sim N_2(0,4I_2)$. Here a latent variable augments each binary
+response, just as the Pólya–Gamma variable did for the logistic model.
+Let $Z_i\mid\beta,X\sim N(\eta_i,1)$ independently and $Y_i=1\{Z_i>0\}$.
+Writing $s_i=2y_i-1$ and ignoring a boundary of probability zero gives
+$$
+p(\beta,z\mid y,X)\ \propto\
+\exp[-\beta^\top\beta/8]\prod_i
+\phi(z_i-\eta_i)1\{s_i z_i>0\}.
+$$
+Each half-line integral is $\int_{-\infty}^{s_i\eta_i}\phi(u)\,du
+=\Phi(s_i\eta_i)$ by the substitution $u=s_i(\eta_i-z_i)$.
+Thus both algorithms target the same coefficient posterior.
+
+The latent normal is restricted to $(0,\infty)$ for $y_i=1$ and
+$(-\infty,0]$ otherwise. Set $e_i=s_i(z_i-\eta_i)$ and invert
+$1-\Phi(e_i)=U_i\Phi(s_i\eta_i)$ for independent uniform $U_i$.
+The upper-tail log quantile avoids subtracting a number close to one.
+For $\beta$ the quadratic is
+$\beta^\top(X^\top X+I/4)\beta-2\beta^\top X^\top z$
+up to a constant. Completing the square gives
+$\beta\mid z,y,X\sim N_2(VX^\top z,V)$ where $V=(X^\top X+I/4)^{-1}$.
+
+```{r hw09-comparison-functions}
+booking_fit <- function(X, y, endpoints, n = 8000L, burn = 2000L) {
+  model <- BayesComp::probit_kernel(X, y)
+  s <- 2*y - 1
+  gibbs <- function(b) {
+    eta <- drop(X %*% b)
+    log_tail <- log(runif(nrow(X))) + pnorm(s*eta, log.p = TRUE)
+    z <- eta + s*qnorm(log_tail, lower.tail = FALSE, log.p = TRUE)
+    stopifnot(all(s*z > 0))
+    drop(model$V %*% crossprod(X, z) + crossprod(model$R, rnorm(2)))
+  }
+  keep <- seq.int(burn+1, n)
+  starts <- list(c(0,0), c(-1,1))
+  run <- function(b, mh) {
+    draws <- matrix(NA_real_, n, 2)
+    accepted <- logical(n)
+    for (i in seq_len(n)) {
+      if (mh) {
+        step <- model$walk(b)
+        b <- step$beta
+        accepted[i] <- step$accepted
+      } else b <- gibbs(b)
+      draws[i, ] <- b
+    }
+    b0 <- draws[keep, 1]
+    b1 <- draws[keep, 2]
+    D <- pnorm(b0 + b1*endpoints[2]) - pnorm(b0 + b1*endpoints[1])
+    list(D = D, acceptance = if (mh) mean(accepted[keep]) else NA_real_)
+  }
+  mh <- lapply(starts, run, mh = TRUE)
+  da <- lapply(starts, run, mh = FALSE)
+  contrasts <- lapply(list(MH = mh, Gibbs = da), function(z)
+    cbind(z[[1]]$D, z[[2]]$D))
+  list(draws = contrasts, iteration = keep,
+       acceptance = sapply(mh, function(z) z$acceptance))
+}
+```
+
+## Do the algorithms recover the same contrast? {#hw09-q2}
+
+*Fall 2026 · HW 9, Q2*
+
+We reproduce the 300 simulated bookings from Section 8, then continue
+the random stream for both chains of each method. Each chain starts at
+$(0,0)$ or $(-1,1)$ and keeps iterations 2,001 through 8,000. The
+contrast is $D=p(1;\beta)-p(-1;\beta)$, whose generating value is
+$\Phi(0.7)-\Phi(-1.3)$. We compare chains before combining them.
+
+```{r hw09-simulated}
+set.seed(5001091)
+book_x <- runif(300, -2, 2)
+book_X <- cbind(1, x = book_x)
+book_y <- rbinom(300, 1, pnorm(-.3 + book_x))
+book_truth <- pnorm(.7) - pnorm(-1.3)
+booking_sim <- booking_fit(book_X, book_y, c(-1, 1))
+booking_stats <- function(fit) {
+  t(sapply(fit$draws, function(A) {
+    se <- apply(A, 2, function(d) unname(BayesComp::batch_precision(d,100)["mcse"]))
+    c(chain1 = mean(A[,1]), chain2 = mean(A[,2]), mean = mean(A),
+      MCSE = sqrt(sum(se^2))/2, Rhat = posterior::rhat(A))
+  }))
+}
+booking_sim_stats <- booking_stats(booking_sim)
+knitr::kable(booking_sim_stats, digits = 5)
+```
+
+The panels below use identical scales across methods. Autocorrelation
+is computed **within each chain**, preserving repeated states. For two
+independent, equally long chains the MCSE for their average is half the
+square root of the sum of their estimated variances.
+
+```{r hw09-acf-code}
+booking_plot <- function(fit, truth = NULL) {
+  cols <- c("#18647F", "#B14A28")
+  ac <- lapply(fit$draws, function(A)
+    apply(A, 2, function(x) as.numeric(acf(x, lag.max = 40, plot = FALSE)$acf)[-1]))
+  r <- range(unlist(fit$draws), truth)
+  old <- par(mfrow = c(2, 2), mar = c(3.6, 4, 2.1, .8), mgp = c(2.2,.7,0))
+  on.exit(par(old))
+  for (nm in names(fit$draws)) {
+    matplot(fit$iteration, fit$draws[[nm]], type = "l", col = adjustcolor(cols,.55),
+            lty = 1, ylim = r, xlab = "Iteration", ylab = "Contrast",
+            main = paste(nm, "draws"))
+    if (!is.null(truth)) abline(h = truth, lty = 2, lwd = 2)
+    matplot(1:40, ac[[nm]], type = "l", lty = 1:2, col = cols, lwd = 2,
+            ylim = range(0, unlist(ac)), xlab = "Lag", ylab = "ACF",
+            main = paste(nm, "dependence"))
+    abline(h = 0, lty = 3)
+    legend("topright", c("Chain 1", "Chain 2"), col = cols, lty = 1:2, bty = "n")
+  }
+}
+booking_caption <- function(fit) {
+  sprintf("MH acceptance in retained iterations was %.1f%% and %.1f%%.",
+          100*fit$acceptance[1], 100*fit$acceptance[2])
+}
+```
+
+```{r hw09-sim-plot, fig.width=8.5, fig.height=6.2, fig.cap=paste("The dashed horizontal line marks the generating contrast.", booking_caption(booking_sim))}
+booking_plot(booking_sim, book_truth)
+```
+
+The chain means agree within each method and the traces overlap.
+The fitted contrast is about `r round(booking_sim_stats[1,"mean"],3)`
+by MH and `r round(booking_sim_stats[2,"mean"],3)` by Gibbs, compared
+with `r round(book_truth,3)` for the population. The common departure from
+the true value reflects fitting one sample. Algorithmic agreement
+addresses a different question, whether two implementations give the
+same answer conditional on that sample.
+
+## What changes between a week and 90 days? {#hw09-q3}
+
+*Fall 2026 · HW 9, Q3*
+
+Of the 1,000 bookings in the `bayesrules` sample of the
+[Portuguese hotel study](https://doi.org/10.1016/j.dib.2018.11.126),
+642 are City Hotel bookings. Using only these rows, we standardize
+$\log(1+\mathrm{days})$ with its sample mean and SD. We reuse these
+constants at 7 and 90 days and refactor $V$ for the new design.
+
+```{r hw09-city}
+city <- read.csv(system.file("extdata", "city_bookings.csv",
+                             package = "BayesComp", mustWork = TRUE))
+city_u <- log1p(city$lead_time)
+city_scale <- function(d) (log1p(d)-mean(city_u))/sd(city_u)
+city_X <- cbind(1, x = city_scale(city$lead_time))
+stopifnot(nrow(city_X) == 642, abs(sd(city_X[, 2])-1) < 1e-12)
+city_fit <- booking_fit(city_X, city$is_canceled, city_scale(c(7,90)))
+city_stats <- booking_stats(city_fit)
+knitr::kable(city_stats, digits = 5)
+booking_lag1 <- function(fit) {
+  sapply(fit$draws, function(A)
+    mean(apply(A, 2, function(x) cor(x[-1], x[-length(x)]))))
+}
+knitr::kable(rbind(Simulation = booking_lag1(booking_sim),
+                    City = booking_lag1(city_fit)), digits = 3,
+             caption = "Lag-one correlations averaged over the two chains")
+```
+
+```{r hw09-city-plot, fig.width=8.5, fig.height=6.2, fig.cap=paste(booking_caption(city_fit), sprintf("Changes in percentage points were %.2f (MH) and %.2f (Gibbs).", 100*city_stats[1,"mean"], 100*city_stats[2,"mean"]))}
+booking_plot(city_fit)
+```
+
+The two samplers agree to within
+`r round(abs(diff(city_stats[,"mean"])) / sqrt(sum(city_stats[,"MCSE"]^2)),2)`
+combined Monte Carlo standard errors. Each estimates an increase of about
+**21 percentage points** in
+cancellation probability from seven to 90 days. The retained traces
+support combining the two chains within each method. This comparison is
+an association in the selected sample. Customers who book further in
+advance can differ in other ways.
+
+In both experiments Gibbs loses autocorrelation faster than MH, with a
+larger advantage for the city bookings. The MH acceptance rate falls
+from about 58% to 44%, yet the lag-one correlation also falls slightly.
+How far the chain moves on an acceptance matters as well. Only the
+Metropolis update makes an accept-or-reject decision.
+
+---
+
+[Worked example index](../practice.html)
+
 R `r getRversion()` · BayesComp `r packageVersion("BayesComp")`

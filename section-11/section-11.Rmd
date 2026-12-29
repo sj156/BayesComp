@@ -202,4 +202,71 @@ c(estimate=mean(runs[1,]),independent_mcse=sd(runs[1,])/sqrt(ncol(runs)),
 
 **Explore.** Change the posterior mass at $00$ and renormalize. Rebuild the two kernels and rerun the exact calculations. Which kernel gives the smaller Monte Carlo error for the quantity you actually report?
 
+# Worked example — From lag covariance to Monte Carlo error {#practice-11}
+
+## How much information is in one AR(1) path? {#hw02-q2}
+
+*Fall 2026 · HW 2, Q2*
+
+The [copy-or-refresh sampler](../section-02/section-02.html#hw02-q1)
+had geometric autocorrelations. For a stationary Gaussian AR(1) process
+$$X_t-\mu=\phi(X_{t-1}-\mu)+\varepsilon_t,\qquad
+|\phi|<1,\qquad \varepsilon_t\sim N(0,\sigma_\varepsilon^2),$$
+the independent innovations are independent of the past. Taking
+expectations yields $(1-\phi)(E[X_t]-\mu)=0$. Stationarity then gives
+$\gamma(0)=\phi^2\gamma(0)+\sigma_\varepsilon^2$. For $h\ge1$,
+$\operatorname{Cov}(\varepsilon_t,X_{t-h})=0$, so
+$$
+\gamma(h)=\phi\gamma(h-1)=\phi^h\frac{\sigma_\varepsilon^2}{1-\phi^2},
+\qquad v=\gamma(0)+2\sum_{h\ge1}\gamma(h)
+=\gamma(0)\frac{1+\phi}{1-\phi}.
+$$
+We center all pairs at $\bar X=N^{-1}\sum_t X_t$, use denominator $N$
+even with only $N-h$ pairs, then divide $\widehat\gamma(h)$ by
+$\widehat\gamma(0)$. Here $\mu=0$, $\sigma_\varepsilon^2=1-\phi^2$
+and $X_0$ is an independent standard normal. The initial draw is excluded.
+
+```{r hw02-ar1, fig.width=8, fig.height=3.6, fig.cap="Points use one 10,000-step path. The curves give the exact lag correlations."}
+set.seed(500112)
+ar_path <- function(phi, n = 10000) {
+  x <- numeric(n+1)
+  x[1] <- rnorm(1)
+  e <- rnorm(n, sd = sqrt(1-phi^2))
+  for (t in seq_len(n)) x[t+1] <- phi*x[t]+e[t]
+  x[-1]
+}
+ar_phis <- c(0, .8)
+ar_paths <- lapply(ar_phis, ar_path)
+ar_lags <- 0:20
+ar_old <- par(mfrow = c(1, 2), mar = c(4, 4, 2, 1))
+ar_summary <- Map(function(x, phi) {
+  n <- length(x)
+  z <- x - mean(x)
+  gamma_hat <- sapply(ar_lags, function(h) {
+    i <- seq_len(n-h)
+    sum(z[i] * z[i+h])/n
+  })
+  rho_hat <- gamma_hat/gamma_hat[1]
+  plot(ar_lags, phi^ar_lags, type = "l", col = "#AC482B", lwd = 2,
+       ylim = range(-.08, 1, rho_hat), main = paste("phi =", phi),
+       xlab = "Lag", ylab = "Autocorrelation")
+  points(ar_lags, rho_hat, col = "#18647F", pch = 16)
+  v <- (1+phi)/(1-phi)
+  data.frame(phi = phi, mean = mean(x), variance = gamma_hat[1],
+             iid = sqrt(1/n), adjusted = sqrt(v/n),
+             batches = unname(BayesComp::batch_precision(x, 100)["mcse"]))
+}, ar_paths, ar_phis)
+par(ar_old)
+knitr::kable(do.call(rbind, ar_summary), digits = 5)
+```
+
+Both marginals are $N(0,1)$. At $\phi=0.8$, $v=9$, so the asymptotic
+MCSE of the mean is 0.03 instead of 0.01. The effective sample size for
+this mean is about $10000/9=1111$. The batch estimate fluctuates because
+it uses just 100 batch means to estimate the long-run variance.
+
+---
+
+[Worked example index](../practice.html)
+
 R `r getRversion()` · BayesComp `r packageVersion("BayesComp")`

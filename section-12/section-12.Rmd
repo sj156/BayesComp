@@ -1,6 +1,6 @@
 ---
-title: "Section 12 — Laplace Approximation"
-subtitle: "STA5001 R Computational Companion"
+title: "Section 13 — Laplace Approximation"
+subtitle: "STA5001 R Computational Companion · Notebook 12"
 author: "STA5001 Bayesian & Computational Statistics"
 output:
   html_document:
@@ -13,9 +13,9 @@ output:
     math_method: mathml
 ---
 
-# 12.1 Mode and curvature
+# 13.1 Mode and curvature
 
-Follow the positive-rate example from the slides through three calculations. One event in half a unit of exposure updates a Gamma$(1,1/2)$ prior to Gamma$(2,1)$ (shape and rate). Fit a Gaussian to the log density near its peak. Then change variables and refit. Compare both fits on the original rate scale.
+Follow the positive-rate example from the notes through three calculations. One event in half a unit of exposure updates a Gamma$(1,1/2)$ prior to Gamma$(2,1)$ (shape and rate). Fit a Gaussian to the log density near its peak. Then change variables and refit. Compare both fits on the original rate scale.
 
 ```{r gamma-fits, fig.width=8, fig.height=3.6}
 lambda <- seq(0.01, 8, length.out = 500)
@@ -40,11 +40,45 @@ rbind(mean=c(Exact=2, Rate=1, Log=2*exp(1/4)),
 
 On the log scale the Jacobian adds $\eta$ to the kernel, giving $2\eta-e^\eta$. Mapping the fitted Gaussian back yields a positive rate with mean $2.568$. For a posterior mean, fit the numerator $\lambda p(\lambda\mid y)$ and denominator separately. Their modes are 2 and 1. The ratio estimate is **2.081**, closer to the exact mean of 2. Which fit gives the more accurate probability above 6?
 
-# 12.2 Applications of Laplace approximation
+## Can an extra observation improve a prediction?
+
+For a car of average weight and horsepower the probability of manual transmission is $\operatorname{logit}^{-1}(\beta_0)$. Multiply the posterior kernel by this probability by appending one success at the standardized predictor pair $(0,0)$. Keep the original standardization and the independent $N(0,100)$ coefficient priors. A failure gives the complementary numerator.
+
+```{r laplace-car}
+# Section 6.3.2. Make a new success at the mean covariates part of the
+# numerator likelihood. Data constants common to the fits cancel.
+X <- cbind(1,scale(mtcars[,c("wt","hp")]))
+logitFit <- function(X,y) {
+  beta <- rep(0,ncol(X))
+  for (j in 1:80) {
+    v <- drop(X%*%beta); p <- plogis(v)
+    grad <- drop(crossprod(X,y-p))-beta/100
+    H <- crossprod(X,X*(p*(1-p)))+diag(.01,ncol(X))
+    if (max(abs(grad))<1e-11) break
+    beta <- beta+solve(H,grad)
+  }
+  stopifnot(max(abs(grad))<1e-11)
+  ell <- sum(y*v-pmax(v,0)-log1p(exp(-abs(v))))-sum(beta^2)/200
+  list(beta=beta,V=solve(H),logL=ell-sum(log(diag(chol(H)))))
+}
+den <- logitFit(X,mtcars$am)
+num <- logitFit(rbind(X,c(1,0,0)),c(mtcars$am,1))
+print(rbind(original=den$beta,tilted=num$beta))
+no <- logitFit(rbind(X,c(1,0,0)),c(mtcars$am,0))
+print(c(sumOfRatios=exp(num$logL-den$logL)+exp(no$logL-den$logL)))
+print(c(plugIn=plogis(den$beta[1]),Gaussian=integrate(function(z)
+   plogis(den$beta[1]+sqrt(den$V[1,1])*z)*dnorm(z),-Inf,Inf,rel.tol=1e-12)$value,
+   ratio=exp(num$logL-den$logL),wtTail=pnorm(-5,den$beta[2],sqrt(den$V[2,2]))))
+stopifnot(abs(exp(num$logL-den$logL)-.15042905)<1e-7)
+```
+
+The posterior mode gives 0.1598, the Gaussian average 0.1967 and the ratio of the two Laplace integrals 0.1504. Compare the importance sampling estimate of 0.1450 in the notes. Why do the two separately fitted ratios add to 1.01265?
+
+# 13.2 Applications of Laplace approximation
 
 ## Does the exposure odds ratio change at age 35?
 
-The slides compare five age strata, youngest first. Enter counts in the order unexposed controls, unexposed cases, exposed controls, exposed cases. Conditioning on both margins leaves one unknown cell count per stratum. In the code, its conditional mean gives the score, and its variance gives the likelihood curvature. This follows the conditional adaptation of Raftery (1996), Table 3(a), in the notes.
+The notes compare five age strata, youngest first. Enter counts in the order unexposed controls, unexposed cases, exposed controls, exposed cases. Conditioning on both margins leaves one unknown cell count per stratum. In the code, subtracting its conditional mean from the observed count gives the score, and its variance gives the likelihood curvature. This follows the conditional adaptation of Raftery (1996), Table 3(a), in the notes.
 
 ```{r margins-and-curvature}
 counts <- rbind(
@@ -161,6 +195,45 @@ stopifnot(abs(bf[2,2] - 1.96)<.02, abs(bf[2,1] - 1.95)<.02)
 
 At unit prior SD, combine the Bayes factor with equal prior odds. The posterior probability for an age change is **about 0.66**. Compare the discrepancy between the integration methods with the change across the three prior scales.
 
+### Where should we center the expansion?
+
+Hold the priors fixed. At the likelihood maximum use the likelihood information and multiply by the prior density there. At the posterior mode include the prior in both the height and the curvature.
+
+```{r evidence-centers}
+centers <- function(k,sdChange=1){
+  X <- matrix(1,5,1); prior <- 1.5
+  if(k==2){ X <- cbind(X,c(0,0,1,1,1));prior <- c(prior,sdChange) }
+  evalAt <- function(b,sd) {
+    if (!is.null(sd)) return(log_joint(b,X,sd))
+    terms <- vapply(seq_along(strata),function(j)
+      log_likelihood_terms(sum(X[j,]*b),strata[[j]]),numeric(3))
+    list(value=sum(terms[1,]),score=drop(crossprod(X,terms[2,])),
+         information=crossprod(X,X*terms[3,]))
+  }
+  where <- function(sd) {
+    b <- rep(0,k)
+    for(j in 1:40){
+      r <- evalAt(b,sd)
+      if(max(abs(r$score))<1e-11) break
+      b <- b+solve(r$information,r$score)
+    }
+    stopifnot(max(abs(r$score))<1e-11)
+    logLik <- evalAt(b,NULL)$value
+    logPrior <- sum(dnorm(b,sd=prior,log=TRUE))
+    logVol <- k*log(2*pi)/2-sum(log(diag(chol(r$information))))
+    c(beta=b[1],delta=if(k==2)b[2] else NA,logLik=logLik,logPrior=logPrior,
+      logVol=logVol,logApprox=logLik+logPrior+logVol)
+  }
+  rbind(MLE=where(NULL),MAP=where(prior))
+}
+m0 <- centers(1); m1 <- centers(2)
+print(m0); print(m1)
+print(exp((m1-m0)[,"logApprox"]))
+stopifnot(abs(exp((m1-m0)["MLE","logApprox"])-1.629534)<1e-5)
+```
+
+Which model is more sensitive to moving the center? Compare both estimates of the Bayes factor with quadrature at unit prior standard deviation.
+
 ## How much patient heterogeneity remains after accounting for baseline?
 
 The 59 patients in the progabide trial have an eight-week baseline and four two-week follow-ups. Load the patient-level totals from the package. The reported rate ratio compares treatment and placebo at the same baseline and latent patient effect.
@@ -209,7 +282,7 @@ laplace_group <- function(s, group) {
     alpha^2 / 8
   log_det <- sum(log(curvature)) + log(schur)
   dimension <- length(group$y) + 1L
-  list(alpha = alpha, sd = sqrt(1 / schur),
+  list(alpha = alpha, sd = sqrt(1 / schur), log_det = log_det,
        log_integral = log_kernel + dimension * log(2 * pi) / 2 - log_det / 2)
 }
 ```
@@ -293,13 +366,14 @@ contrast_density <- function(q, placebo, treatment) {
 Integrate over $s$ on an equally spaced grid. Compute the conditional treatment contrast at each point. Mix the conditional Gaussian densities with their posterior grid masses, including the Gaussian volume from each fit.
 
 ```{r patient-mixture, fig.width=8, fig.height=3.5}
-s_grid <- seq(-4, .8, by=.02)
+s_grid <- seq(-5.5, 1.25, by=.005)
 components <- t(vapply(s_grid, function(s) {
   arms <- lapply(groups, laplace_group, s=s)
   c(log_mass=dnorm(s,-1,1,log=TRUE)+sum(vapply(arms, "[[", 0, "log_integral")),
     contrast=arms$progabide$alpha-arms$placebo$alpha,
-    sd=sqrt(arms$progabide$sd^2+arms$placebo$sd^2))
-}, numeric(3)))
+    sd=sqrt(arms$progabide$sd^2+arms$placebo$sd^2),
+    log_det=arms$progabide$log_det+arms$placebo$log_det)
+}, numeric(4)))
 w <- exp(components[,1]-max(components[,1]))
 w[c(1,length(w))] <- w[c(1,length(w))]/2
 w <- w/sum(w)
@@ -339,8 +413,159 @@ c(laplace_mean=sum(w*means),quadrature_mean=ref_mean,lower_ratio=exp(quantiles[1
 stopifnot(abs(sum(w*means)+.331)<.002,max(abs(quantiles-c(-.638,-.027)))<.003)
 ```
 
-The 95% interval for the treatment rate ratio is about **0.53 to 0.97**. The lecture notes' factorized quadrature gives a mean log ratio of $-0.335$ and a 95% interval of $[-0.645,-0.031]$. The overlaid densities reproduce the comparison on the final lecture slide. Halve the grid spacing to distinguish integration-grid sensitivity from the conditional Gaussian approximation.
+The 95% interval for the treatment rate ratio is about **0.53 to 0.97**. The lecture notes' factorized quadrature gives a mean log ratio of $-0.335$ and a 95% interval of $[-0.645,-0.031]$. The two curves in each panel nearly coincide. Halve the grid spacing to distinguish integration-grid sensitivity from the conditional Gaussian approximation.
 
+
+### How much do the conditional means vary across scales?
+
+```{r mixture-variance}
+within_var <- sum(w*sds^2)
+between_var <- sum(w*(means-sum(w*means))^2)
+c(within=within_var, between=between_var, share=between_var/(within_var+between_var))
+```
+
+The conditional means account for only 0.29% of the posterior variance through their variation across $s$. Does that mean we can ignore the volume of each Gaussian slice when we calculate the weights? Keep the same grid and modes, then add back $\tfrac12\log|H_s|$ to remove the determinant correction.
+
+```{r slice-volume}
+median_sigma <- function(log_density) {
+  density <- normalize_grid(log_density, s_grid)$density
+  cdf <- cumulative_grid(density, s_grid)
+  exp(approx(cdf, s_grid, xout = 0.5, ties = "ordered")$y)
+}
+log_density <- components[, "log_mass"]
+c(with_volume = median_sigma(log_density),
+  without_volume = median_sigma(log_density + components[, "log_det"] / 2))
+```
+
+### What changes for the patient with zero events?
+
+Hold $\sigma$ at 0.535 and compare the three conditional calculations in Example 13.2.2. Patient 58 had a baseline count of 13. For a proposed effect $t$ include that patient's likelihood in the intercept score and curvature. For the numerical reference, first remove the patient, integrate out the other effects and then reweight the resulting intercept distribution by the patient's likelihood.
+
+```{r nested-patient, class.source='fold-hide'}
+# Complete the last example at one fixed scale, using the observed zero count.
+# The other arm cancels. Profiles and quadrature both include the intercept prior.
+onePatient <- function(step=.005,alpha_step=.006,order=32L,s=log(.535)){
+ dat <- subset(patients,arm=="progabide")
+ arm_index <- dat$subject
+ i <- which(dat$followup==0)
+ stopifnot(length(i)==1,dat$baseline[i]==13,arm_index[i]==58)
+ arm <- groups$progabide
+ rest <- lapply(arm,function(z)z[-i])
+ tau <- exp(-2*s)
+ la <- laplace_group(s,arm)
+ mode <- patient_modes(la$alpha,arm,tau)
+ rate <- mode$mu[i]
+ u_sd <- sqrt(1/(rate+tau)+(rate/(rate+tau)*la$sd)^2)
+ t <- seq(-5,3,by=step)
+ # Profile over the arm intercept with the remaining patient modes at their optima.
+ alpha <- rep(la$alpha,length(t))
+ for(iter in seq_len(50)){
+   r <- patient_modes(alpha,rest,tau)
+   mu <- exp(arm$log_baseline[i]+alpha+t)
+   g <- colSums(rest$y-r$mu)+arm$y[i]-mu-alpha/4
+   K <- .25+mu+colSums(tau*r$mu/(tau+r$mu))
+   if(max(abs(g))<1e-10) break
+   alpha <- alpha+g/K
+ }
+ stopifnot(max(abs(g))<1e-10)
+ value <- colSums(rest$y*sweep(r$u,2,alpha,"+")-r$mu-tau*r$u^2/2)+
+            arm$y[i]*(alpha+t)-mu-tau*t^2/2-alpha^2/8
+ ld <- log(K)+colSums(log(tau+r$mu))
+ # Independent reference. Integrate the other effects first by adaptive GH,
+ # then average this patient's likelihood over the remaining intercept grid.
+ ref <- quadrature_group(s,rest,laplace_group(s,rest),normal_rule(order),alpha_step,12)
+ exact <- vapply(t,function(x) log_sum_exp(log(ref$weight)+
+          arm$y[i]*(ref$alpha+x)-exp(arm$log_baseline[i]+ref$alpha+x))-tau*x^2/2,0)
+ summarize <- function(L){
+  f <- normalize_grid(L,t)
+  prob <- cumulative_grid(f$density,t)
+  stopifnot(max(f$density[c(1,length(t))])<1e-9)
+  c(mean=sum(t*f$weight),low=approx(prob,t,xout=.025,ties="ordered")$y,
+    high=approx(prob,t,xout=.975,ties="ordered")$y,pBelowMinus1=prob[which.min(abs(t+1))])
+ }
+ rbind(Gaussian=summarize(dnorm(t,mode$u[i],u_sd,log=TRUE)),
+       nested=summarize(value-.5*ld),reference=summarize(exact))
+}
+patient_coarse <- onePatient()
+patient_fine <- onePatient(.0025,.003,48L)
+print(subset(patients,followup==0)); print(patient_coarse); print(patient_fine)
+stopifnot(max(abs(patient_coarse-patient_fine))<1e-4)
+stopifnot(abs(patient_fine["nested","mean"]+1.043055)<1e-5)
+```
+
+The determinant changes as we vary the proposed patient effect $t$. How would we convert these conditional answers into a marginal posterior for patient 58?
+
+# Worked example — Checking Laplace evidence against an exact answer {#practice-12}
+
+## Does approximation change the preferred model? {#taste-laplace}
+
+*Optional extension of Fall 2026 · HW 6, Q1*
+
+Revisit the [taste study in Section 5](../section-05/section-05.html#hw06-q1).
+Of 100 independent tasters, 60 chose the new recipe. Under $M_0$ the
+choice probability is $1/2$. Under $M_1$ it has a $\mathrm{Beta}(a,a)$
+prior, where $a=\kappa/2$. Give the models equal prior probability.
+The exact evidence is available here, so you can isolate approximation
+error from sensitivity to the prior.
+
+```{r hw06-laplace-input}
+hw6_taste <- c(new = 60L, original = 40L)
+hw6_shapes <- c(20, 2, .2, .02) / 2
+hw6_log_null <- dbinom(hw6_taste[1], sum(hw6_taste), .5, log = TRUE)
+stopifnot(is.finite(hw6_log_null), all(hw6_shapes > 0))
+```
+
+Write $\eta=\log\{\theta/(1-\theta)\}$. The Jacobian
+$d\theta/d\eta=\theta(1-\theta)$ raises both powers in the integrand by
+one. Put $A=60+a$, $B=40+a$ and
+$C=\log\binom{100}{60}-\log B(a,a)$, where $B(a,a)$ is the beta function.
+The alternative count probability is
+$$
+m_1(60)=\int_{-\infty}^{\infty}\exp\{\ell(\eta)\}\,d\eta,\qquad
+\ell(\eta)=C+A\eta-(A+B)\log(1+e^\eta).
+$$
+The derivative $A-(A+B)\theta$ vanishes at
+$\widehat\eta=\log(A/B)$. Since $-\ell''(\eta)=(A+B)\theta(1-\theta)>0$,
+the unique mode has curvature $H=AB/(A+B)$. Integrating the Gaussian
+approximation gives $\log\widehat m_1=\ell(\widehat\eta)+\log(2\pi/H)/2$.
+The exact log probability is $C+\log B(A,B)$. Both calculations use the
+same null probability.
+
+```{r hw06-laplace-evidence, fig.cap="The exact and Laplace log Bayes factors nearly coincide. Open triangles show the effect of dropping the beta prior normalizer."}
+hw6_a <- hw6_shapes
+hw6_A <- hw6_taste[["new"]] + hw6_a
+hw6_B <- hw6_taste[["original"]] + hw6_a
+hw6_C <- lchoose(sum(hw6_taste), hw6_taste[["new"]]) - lbeta(hw6_a, hw6_a)
+hw6_eta <- log(hw6_A / hw6_B)
+hw6_H <- hw6_A * hw6_B / (hw6_A + hw6_B)
+hw6_peak <- hw6_C + hw6_A * plogis(hw6_eta, log.p = TRUE) +
+  hw6_B * plogis(-hw6_eta, log.p = TRUE)
+hw6_exact <- hw6_C + lbeta(hw6_A, hw6_B) - hw6_log_null
+hw6_laplace <- hw6_peak + .5 * log(2 * pi / hw6_H) - hw6_log_null
+hw6_unscaled <- hw6_laplace + lbeta(hw6_a, hw6_a)
+knitr::kable(data.frame(kappa = 2 * hw6_a, exact = hw6_exact,
+                        Laplace = hw6_laplace, error = hw6_laplace - hw6_exact,
+                        missing_normalizer = hw6_unscaled), digits = 5)
+stopifnot(all(sign(hw6_exact) == sign(hw6_laplace)))
+hw6_limits <- range(hw6_unscaled, hw6_exact, hw6_laplace)
+plot(hw6_exact, 4:1, xlim = hw6_limits, ylim = c(.65, 5.2), yaxt = "n",
+     xlab = "Log Bayes factor for a difference", ylab = "Prior concentration",
+     col = "#266380", pch = 16)
+axis(2, at = 4:1, labels = 2 * hw6_a, las = 1)
+abline(v = 0, lty = 3)
+points(hw6_laplace, 4:1, pch = 1, cex = 1.6, col = "#266380")
+points(hw6_unscaled, 4:1, pch = 2, col = "#A64C28", cex = 1.3)
+legend("topleft", c("Exact", "Laplace", "Missing normalizer"),
+       col = c("#266380", "#266380", "#A64C28"), pch = c(16, 1, 2),
+       horiz = TRUE, bty = "n", cex = .85)
+```
+
+The largest absolute Laplace error is below 0.0027 log units. The
+alternative wins only at $\kappa=20$ under either calculation. Omitting
+$1/B(a,a)$ adds $\log B(a,a)$ to the log evidence without moving the
+mode or changing the curvature. That mistake reverses the preferred
+model at three of the four concentrations. At $\kappa=2$ the prior is
+uniform and its normalizing factor happens to equal one.
 
 # Extension from Section 7 — Project STAR and grouped scores
 
@@ -400,7 +625,7 @@ Average equally over the eight observed schools. For a **new** class of type $t$
 
 1. **Recover the recorded-score reference.** Write $w=(\alpha,\beta,b_1,\ldots,b_8,c_1,\ldots,c_{28})$ and let $Q(v)$ be its diagonal prior precision. Use the decomposition of the residual sum of squares into the within-class sum and $n_{jk}(\bar z_{jk}-m_{jk})^2$ to derive the conditional Gaussian law at fixed $v$. Check that its precision is $Q(v)+A^\top\mathrm{diag}(n_{jk})A$. Integrate out $w$ by completing the square and normalize the marginal for $s=\log v$ on a grid. Identify both the Gaussian prior normalizer and the Jacobian of the transformation.
 
-2. **Fit the grouped scores.** Use boundaries $\gamma=(-\infty,-0.5,0.5,\infty)$ and probabilities $p_r(m)=\Phi(\gamma_r-m)-\Phi(\gamma_{r-1}-m)$. Derive the class log likelihood and its first two derivatives. For school A, class 1, evaluate the middle-category probability and total likelihood curvature at $m=0.35$ (the probability is about 0.362). At each grid point find the mode $\hat w_v$ and negative Hessian $H_v$ of $\ell_v(w)=\log p(y,w\mid v)$. Reuse the epilepsy calculation from Section 12.2. The log weight on an equally spaced grid in $s$ is $\log p(v)+s+\ell_v(\hat w_v)-\tfrac12\log|H_v|$ up to a common constant. Start with $-8\le s\le6$ and spacing 0.02. Extend and refine the grid and report the largest change in the posterior mean of $\Delta$. Explain which error this check measures.
+2. **Fit the grouped scores.** Use boundaries $\gamma=(-\infty,-0.5,0.5,\infty)$ and probabilities $p_r(m)=\Phi(\gamma_r-m)-\Phi(\gamma_{r-1}-m)$. Derive the class log likelihood and its first two derivatives. For school A, class 1, evaluate the middle-category probability and total likelihood curvature at $m=0.35$ (the probability is about 0.362). At each grid point find the mode $\hat w_v$ and negative Hessian $H_v$ of $\ell_v(w)=\log p(y,w\mid v)$. Reuse the epilepsy calculation from Section 13.2. The log weight on an equally spaced grid in $s$ is $\log p(v)+s+\ell_v(\hat w_v)-\tfrac12\log|H_v|$ up to a common constant. Start with $-8\le s\le6$ and spacing 0.02. Extend and refine the grid and report the largest change in the posterior mean of $\Delta$. Explain which error this check measures.
 
 3. **Predict for new classrooms.** Derive $g_k(t)=\Phi\{(\alpha+b_k+\beta t-0.5)/\sqrt{1.09}\}$ and account for both terms in $1.09$. At fixed $v$, project the conditional Gaussian law onto $\alpha+b_k+\beta t$. If the projection has mean $m$ and variance $u$, show that averaging $g_k(t)$ gives $\Phi\{(m-0.5)/\sqrt{1.09+u}\}$. Obtain the posterior mean of $\Delta$ by averaging the within-school contrasts over schools and grid weights. For a central 95% interval, draw a grid value and one joint conditional coefficient vector per replicate. Use that vector for both class types and all schools. Report the seed and assess simulation error in the interval endpoints.
 
@@ -410,5 +635,9 @@ Average equally over the eight observed schools. For a **new** class of type $t$
 
 - **Middle achievement.** Repeat the predictive calculation for a score above 475 through 525 using a difference of two Gaussian probabilities. Does the direction of the high-category contrast determine the sign of this contrast?
 - **Independent numerical check.** Reproduce the grouped reference by factorized quadrature or Gibbs sampling. For quadrature, fix $(\alpha,\beta,v,b_k)$ and integrate the classroom effects separately, then integrate each school effect before multiplying across schools and integrating over $(\alpha,\beta,v)$. Refine the rules at each level. For Gibbs, draw latent pupil scores from their category-truncated Gaussian laws, draw $w$ jointly, and update $v$ from its inverse-gamma full conditional. Use multiple chains and estimate the Monte Carlo standard error for the posterior mean of $\Delta$. Alongside the predictive contrast, compare the posterior means of $\beta$ and $v$ and the probability $P(v>0.5\mid y)$.
+
+---
+
+[Worked example index](../practice.html)
 
 Rendered with R `r getRversion()` and BayesComp `r packageVersion("BayesComp")`.
