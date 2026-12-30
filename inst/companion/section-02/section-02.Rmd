@@ -1,0 +1,428 @@
+---
+title: "Section 2 — One-parameter Models"
+subtitle: "STA5001 R Computational Companion"
+author: "STA5001 Bayesian & Computational Statistics"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: show
+    code_download: true
+    self_contained: true
+    math_method: mathml
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = TRUE, message = FALSE,
+                      fig.width = 7, fig.height = 4, digits = 4)
+notes_figure <- function(file) {
+  knitr::include_graphics(system.file("figures", file, package = "BayesComp",
+                                      mustWork = TRUE))
+}
+```
+
+Work through the examples in order. Section numbers follow the STA5001
+lecture notes, which develop the models and algorithms used here. Open
+`section-02.Rmd` in RStudio and choose **Knit** to reproduce the outputs.
+Use `BayesComp::companion()` for the full index and `BayesComp::copy_companion(2)` for a working copy.
+
+# Section 2.1 — Bernoulli and Binomial Models with a Beta Prior
+
+**Concept.** Beta conjugacy converts successes and failures into updated shape
+parameters. A posterior density supports several point summaries
+and credible intervals.
+
+**Example.** A laboratory observes seven passes in twenty trials.
+A `Beta(2,8)` prior gives a `Beta(9,21)` posterior.
+
+Compute the posterior summaries and an equal-tailed interval. For the
+shortest interval, optimize where to put the lower endpoint while
+holding posterior mass fixed at 95%.
+
+```{r s21-beta-update}
+s21_a0 <- 2; s21_b0 <- 8; s21_n <- 20; s21_passes <- 7
+s21_an <- s21_a0+s21_passes
+s21_bn <- s21_b0+s21_n-s21_passes
+c(mean=s21_an/(s21_an+s21_bn),
+ median=qbeta(.5,s21_an,s21_bn),
+ mode=(s21_an-1)/(s21_an+s21_bn-2),
+ asymmetric_loss_action=qbeta(.8,s21_an,s21_bn))
+s21_equal_tail <- qbeta(c(.025,.975),s21_an,s21_bn)
+# Shortest 95% interval for this unimodal density.
+s21_width <- function(u) diff(qbeta(c(u,u+.95),s21_an,s21_bn))
+s21_lower_mass <- optimize(s21_width,c(0,.05))$minimum
+s21_hpd <- qbeta(c(s21_lower_mass,s21_lower_mass+.95),s21_an,s21_bn)
+rbind(equal_tail=s21_equal_tail, HPD=s21_hpd)
+stopifnot(abs(diff(pbeta(s21_hpd,s21_an,s21_bn))-.95)<1e-10)
+```
+
+```{r s21-lecture-update, echo=FALSE, out.width="100%", fig.cap="Lecture notes, Section 2.1. Panel A shows the update calculated above."}
+notes_figure("section2-beta-update.png")
+```
+
+## How uncertain is the next batch?
+
+For 50 future tests, each trial in the batch shares the same unknown pass probability.
+Compare the beta-binomial prediction with a binomial prediction fixing that probability at 0.30.
+
+```{r s21-batch-prediction, fig.cap="Both forecasts have mean 15. Integrating over the shared pass probability spreads mass into the tails."}
+future_n <- 50
+k <- 0:future_n
+mass <- exp(lchoose(future_n,k) + lbeta(9+k,21+future_n-k) - lbeta(9,21))
+fixed_mass <- dbinom(k, future_n, .30)
+matplot(k, cbind(mass,fixed_mass), type="l", lwd=2, lty=1:2,
+        col=c("#0072B2","#D55E00"), xlab="Passes in 50 future trials", ylab="Probability")
+legend("topright", c("Posterior predictive","Fixed at 0.30"),
+       col=c("#0072B2","#D55E00"), lty=1:2, lwd=2, bty="n")
+rbind(predictive=c(mean=sum(k*mass), variance=sum((k-15)^2*mass)),
+      fixed=c(mean=sum(k*fixed_mass), variance=sum((k-15)^2*fixed_mass)))
+stopifnot(abs(sum(mass)-1)<1e-12, abs(sum((k-15)^2*mass)-27.09677)<1e-4)
+```
+
+## Can a single observation increase posterior variance?
+
+Start from Beta(1,9). The prior predictive probabilities of failure and success
+are 0.9 and 0.1. Calculate the posterior variance on each branch and average
+over those two outcomes.
+
+```{r s21-variance-branches, fig.cap="A rare success increases variance. The dashed line marks the prior variance."}
+beta_variance <- function(a,b) a*b/((a+b)^2*(a+b+1))
+branch <- beta_variance(c(1,2), c(10,9))
+prior_variance <- beta_variance(1,9)
+average <- sum(branch*c(.9,.1))
+barplot(c(branch,average), names.arg=c("Failure","Success","Before observing"),
+        ylab="Posterior variance", col=c("grey70","#D55E00","#0072B2"))
+abline(h=prior_variance,lty=2)
+stopifnot(branch[1]<prior_variance, branch[2]>prior_variance,
+          abs(average-.007438)<1e-6)
+```
+
+## Credible-set calibration
+
+**Concept.** Coverage at a fixed true rate averages over repeated
+samples. Prior average coverage also averages over the rate.
+
+**Example.** Use ten trials and a uniform prior. There are eleven
+possible reported 90% equal-tailed intervals.
+
+Find the interval for each possible count. At any true rate, sum the
+binomial probabilities of the counts whose intervals contain it.
+
+```{r s21-coverage}
+s21_s <- 0:10
+s21_lo <- qbeta(.05,s21_s+1,11-s21_s)
+s21_hi <- qbeta(.95,s21_s+1,11-s21_s)
+s21_coverage <- function(theta) sum(dbinom(s21_s,10,theta)*
+                                      (s21_lo<=theta & theta<=s21_hi))
+s21_average <- sum((pbeta(s21_hi,s21_s+1,11-s21_s)-
+                    pbeta(s21_lo,s21_s+1,11-s21_s))/11)
+c(at_0.1=s21_coverage(.1),at_0.5=s21_coverage(.5),prior_average=s21_average)
+stopifnot(abs(s21_average-.9)<1e-12)
+```
+
+```{r s21-lecture-coverage, echo=FALSE, out.width="100%", fig.cap="Lecture notes, Section 2.1. Coverage changes with the true rate even though its prior average is 0.90."}
+notes_figure("section12-coverage.png")
+```
+
+Posterior probability and fixed-parameter coverage answer different
+questions. **Extension:** repeat this calculation under `Beta(2,8)` and
+verify the average using that prior, rather than a uniform average.
+
+## Investigation — Coverage near zero {#investigate-21}
+
+How close to zero can the true rate be before *every* interval misses
+it? Start from the eleven intervals above. Check both sides of each
+endpoint as well as the endpoint itself.
+
+```{r s21-boundary}
+s21_edges <- sort(unique(c(0, s21_lo, s21_hi, 1)))
+s21_inside <- (head(s21_edges,-1) + tail(s21_edges,-1))/2
+s21_grid <- sort(unique(c(seq(0,1,by=.001), s21_edges, s21_inside)))
+s21_curve <- vapply(s21_grid, s21_coverage, numeric(1))
+stopifnot(all(s21_curve >= 0), all(s21_curve <= 1 + 1e-12))
+```
+
+1. Plot the curve, enlarging the region $0<\theta<0.1$. Mark the
+   first positive lower endpoint. Explain the jump there using
+   the probability of a single count. Compare coverage at 0.1 and 0.5
+   with the values printed above.
+2. Check the prior average by integrating separately between consecutive
+   endpoints. Which average would be distorted by assigning equal
+   weight to all points of `s21_grid`? Explain why a fixed laboratory
+   rate can give poor coverage even when this check succeeds.
+
+## Worked example — Posterior draws that repeat {#practice-02}
+
+### What if a sampler keeps copying its last value? {#hw02-q1}
+
+*Fall 2026 · HW 2, Q1*
+
+Seven successes in 20 conditionally independent Bernoulli trials give
+likelihood $\theta^7(1-\theta)^{13}$. Multiplying by the
+$\mathrm{Beta}(2,2)$ density gives the kernel $\theta^8(1-\theta)^{14}$.
+The posterior is $\mathrm{Beta}(9,15)$ with mean $9/24=0.375$.
+For the tail probability we average indicators. Each Monte Carlo
+standard error (MCSE) uses the sample SD of the function being averaged.
+
+```{r hw02-independent}
+set.seed(500102)
+iid_beta <- lapply(c(2000, 8000), function(n) rbeta(n, 9, 15))
+beta_checks <- function(x) {
+  g <- cbind(mean = x, above_half = as.numeric(x > .5))
+  data.frame(draws = length(x), target = colnames(g),
+             exact = c(9/24, pbeta(.5, 9, 15, lower.tail = FALSE)),
+             estimate = colMeans(g), MCSE = apply(g, 2, sd)/sqrt(length(x)))
+}
+knitr::kable(do.call(rbind, lapply(iid_beta, beta_checks)),
+             digits = 5, row.names = FALSE)
+```
+
+The fourfold increase in draws roughly halves both MCSEs. The posterior
+SD remains $\sqrt{9(15)/(24^2\cdot25)}$ or `r round(sqrt(9*15/(24^2*25)),4)`.
+That spread describes uncertainty about $\theta$ given the same data.
+
+```{r hw02-traces, fig.height=4.4, fig.cap="Independent draws and a chain with a 95% chance of repeating. Each uses the same marginal posterior."}
+beta_copy <- numeric(2000)
+beta_copy[1] <- rbeta(1, 9, 15)
+for (i in 2:length(beta_copy)) {
+  beta_copy[i] <- if (runif(1) < .95) beta_copy[i-1] else rbeta(1, 9, 15)
+}
+beta_series <- list(Independent = iid_beta[[1]], Repeated = beta_copy)
+beta_old <- par(mfrow = c(2, 1), mar = c(3.2, 4, 2, .8), mgp = c(1.9, .6, 0))
+for (nm in names(beta_series)) {
+  x_b <- beta_series[[nm]]
+  plot(x_b, type = "l", col = "#18647F", ylim = range(unlist(beta_series)),
+       ylab = expression(theta), xlab = "Iteration",
+       main = sprintf("%s   (lag 1 = %.3f)", nm, cor(x_b[-1], x_b[-length(x_b)])))
+  abline(h = 9/24, col = "#AC482B", lty = 2)
+}
+par(beta_old)
+```
+
+A copy of a posterior draw and an independent refresh both have the
+posterior law. But the chance of no refresh over $h$ steps is $0.95^h$,
+which is also the lag correlation for either nonconstant summary. Summing
+these correlations gives a long-run variance multiplier
+$1+2(0.95)/(1-0.95)=39$. The iid formula understates the long-run MCSE
+by a factor of about 6.24. The [AR(1) calculation](../section-11/section-11.html#hw02-q2)
+explains the same geometric sum for a continuous transition.
+
+# Section 2.2 — Poisson Rates with a Gamma Prior
+
+**Concept.** Counts update the Gamma shape and total exposure updates the rate.
+A future count mixes Poisson probabilities over the updated Gamma law.
+
+**Example.** Observe eight daily incident counts, each with one day of
+exposure. Use a Gamma prior with shape and **rate** both equal to 2.
+
+Add the total count and exposure to the prior parameters. Convert the
+updated rate and future exposure to the success probability used by
+R's negative-binomial distribution.
+
+```{r s22-poisson}
+s22_counts <- c(1,0,3,2,1,4,2,3)
+knitr::kable(data.frame(day=1:8,incidents=s22_counts,exposure_days=1))
+s22_a0 <- 2; s22_b0 <- 2
+s22_an <- s22_a0+sum(s22_counts)
+s22_bn <- s22_b0+length(s22_counts)
+s22_future_exposure <- 1
+s22_prob <- s22_bn/(s22_bn+s22_future_exposure)
+c(posterior_mean=s22_an/s22_bn,
+ posterior_variance=s22_an/s22_bn^2,
+ predictive_mean=s22_future_exposure*s22_an/s22_bn,
+ predictive_variance=s22_future_exposure*s22_an/s22_bn+
+   s22_future_exposure^2*s22_an/s22_bn^2,
+ zero_probability=dnbinom(0,size=s22_an,prob=s22_prob))
+stopifnot(s22_an==18,s22_bn==10,
+ abs(dnbinom(0,size=s22_an,prob=s22_prob)-(10/11)^18)<1e-12)
+```
+
+## Six incidents under two exposure histories
+
+With the same Gamma(2,2) prior, compare observing six incidents over two
+exposure units and over eight units. Each study updates the shape to eight.
+
+```{r s22-exposure, fig.cap="Equal counts and different exposures yield different rate posteriors."}
+rate_grid <- seq(0,5,length.out=401)
+exposures <- c(2,8)
+curves <- sapply(exposures, function(e) dgamma(rate_grid,8,rate=2+e))
+matplot(rate_grid, curves, type="l", lwd=2, lty=1:2, col=c("#0072B2","#D55E00"),
+        xlab="Incidents per exposure unit", ylab="Posterior density")
+legend("topright",paste("Exposure",exposures),col=c("#0072B2","#D55E00"),
+       lty=1:2,lwd=2,bty="n")
+cbind(exposure=exposures, posterior_mean=8/(2+exposures))
+```
+
+## Prediction under the eight-day model
+
+The lecture figure uses ten future days to make the additional variance
+visible. Compute both predictive variances at the same expected count.
+
+```{r s22-ten-day}
+s22_ten_days <- 10
+s22_mean_ten <- s22_ten_days * s22_an / s22_bn
+s22_rate_uncertainty <- s22_ten_days^2 * s22_an / s22_bn^2
+c(mean = s22_mean_ten, plug_in_variance = s22_mean_ten,
+  predictive_variance = s22_mean_ten + s22_rate_uncertainty)
+```
+
+```{r s22-lecture-prediction, echo=FALSE, out.width="100%", fig.cap="Lecture notes, Section 2.2. Both ten-day forecasts have mean 18."}
+notes_figure("audit26-poisson-prediction.png")
+```
+
+The future count includes both Poisson variation and uncertain-rate
+variation. **Extension:** convert all exposures to hours. The hourly rate
+is the daily rate divided by 24; multiply the Gamma rate hyperparameters
+by 24 and verify unchanged prediction for one physical day.
+
+## Investigation — Two future counts {#investigate-22}
+
+For two unit periods, compare one common $\operatorname{Gamma}(12,5)$
+rate with independent rates having the same shape and rate parameters.
+Keep the first future count identical in both experiments.
+
+```{r s22-two-periods}
+set.seed(2204)
+s22_n <- 50000L
+s22_lambda <- rgamma(s22_n, shape=12, rate=5)
+s22_first <- rpois(s22_n, s22_lambda)
+s22_second <- cbind(common=rpois(s22_n, s22_lambda),
+                    separate=rpois(s22_n, rgamma(s22_n, shape=12, rate=5)))
+stopifnot(nrow(s22_second)==length(s22_first), any(s22_first==5))
+```
+
+Compare the two marginal forecasts for the second count, its covariance
+with the first, and the variance of the total. Check the probability of
+two zeros against your calculation in the notes. Restrict the rows to
+those with first count five. Report each conditional mean and its
+Monte Carlo standard error using the number of retained rows. Which
+difference would remain with a much longer run?
+
+## Worked example — Capacity and the next request count {#hw02-q3}
+
+*Fall 2026 · HW 2, Q3*
+
+A coding assistant receives 20 requests in ten hours. With independent
+$\mathrm{Poisson}(\lambda)$ hourly counts given $\lambda$, the likelihood
+is proportional to $\lambda^{20}e^{-10\lambda}$. A Gamma prior of shape 3
+and rate 2 changes this to $\lambda^{22}e^{-12\lambda}$, again a Gamma
+kernel. Thus $\lambda\mid D\sim\mathrm{Gamma}(23,12)$ in shape–rate form.
+
+For squared loss the posterior risk derivative is $2(u-E[\lambda\mid D])$.
+Absolute loss gives $2F(u)-1$ for posterior CDF $F$. Under
+$4(\lambda-u)_+ + (u-\lambda)_+$ the derivative becomes
+$F(u)-4[1-F(u)]$. The respective minimizers are the mean, median
+and 80th percentile. More expensive underestimation raises the decision.
+
+```{r hw02-decisions}
+rate_actions <- c(squared = 23/12, absolute = qgamma(.5, 23, rate = 12),
+                  asymmetric = qgamma(.8, 23, rate = 12))
+rate_interval <- qgamma(c(.025, .975), 23, rate = 12)
+round(rate_actions, 4)
+round(rate_interval, 4)
+```
+
+The central interval contains 95% posterior mass for the hourly **rate**.
+More draws only refine a numerical estimate of its endpoints. An hourly
+count has additional Poisson variation. Integrating its probability mass
+against the Gamma posterior gives a negative binomial with size 23 and
+success probability $12/13$.
+
+```{r hw02-predict, fig.height=3.5, fig.cap="Integrating the rate changes the predictive probabilities. Points show frequencies from 10,000 simulated hours."}
+set.seed(5001023)
+rate_draw <- rgamma(10000, 23, rate = 12)
+next_hour <- rpois(length(rate_draw), rate_draw)
+rate_mean <- 23/12
+rate_var <- 23/12^2
+knitr::kable(data.frame(quantity = c("P(count >= 3)", "Mean", "Variance"),
+  simulated = c(mean(next_hour >= 3), mean(next_hour), var(next_hour)),
+  predictive = c(pnbinom(2, 23, 12/13, lower.tail = FALSE),
+                 rate_mean, rate_mean + rate_var),
+  fixed_rate = c(ppois(2, rate_mean, lower.tail = FALSE), rate_mean, rate_mean)),
+  digits = 4)
+rate_k <- 0:8
+rate_prob <- rbind(dnbinom(rate_k, 23, 12/13), dpois(rate_k, rate_mean))
+rate_pos <- barplot(rate_prob, beside = TRUE, names.arg = rate_k,
+   col = c("#18647F", "#E2A36B"), border = NA, xlab = "Requests next hour",
+   ylab = "Probability", ylim = c(0, .34))
+points(rate_pos[1, ], sapply(rate_k, function(k) mean(next_hour == k)), pch = 19)
+legend("topright", c("Predictive", "Fixed rate", "Simulation"),
+       pch = c(15, 15, 19), col = c("#18647F", "#E2A36B", "black"), bty = "n")
+```
+
+The predictive mean is $23/12$. Total variance gives the same number
+plus $23/12^2$, the posterior variance of the rate. The fixed-rate
+Poisson calculation leaves out that second source of variation.
+
+# Section 2.3 — One-Parameter Exponential Families
+
+**Concept.** In a natural conjugate update, the sample adds sufficient
+statistics and sample size to the prior information coordinates.
+
+**Example.** Observe `(0,1,2)` with unit sampling variance and a normal
+prior centered at one with precision two.
+
+Add three units of precision and the sum of the observations. To check
+the evidence, compare direct numerical integration with the ratio of
+conjugate normalizers multiplied by the data's base-density term.
+
+```{r s23-natural-update}
+s23_x <- c(0,1,2)
+s23_k0 <- 2; s23_m0 <- 1
+s23_kn <- s23_k0+length(s23_x)
+s23_mn <- (s23_k0*s23_m0+sum(s23_x))/s23_kn
+c(posterior_mean=s23_mn,posterior_variance=1/s23_kn)
+# Integrate the normalized likelihood times prior to check evidence.
+s23_evidence <- integrate(function(mu) dnorm(mu,s23_m0,sqrt(1/s23_k0))*
+ exp(vapply(mu,function(m)sum(dnorm(s23_x,m,1,log=TRUE)),0.)),
+ -Inf,Inf)$value
+s23_logZ <- function(k,m) .5*log(2*pi/k)+k*m^2/2
+s23_logh <- sum(dnorm(s23_x,0,1,log=TRUE))
+s23_formula <- exp(s23_logh+s23_logZ(s23_kn,s23_mn)-
+                    s23_logZ(s23_k0,s23_m0))
+c(numerical_evidence=s23_evidence,normalizer_ratio=s23_formula)
+stopifnot(abs(s23_mn-1)<1e-12,
+ abs(s23_evidence-s23_formula)<1e-9)
+```
+
+```{r s23-density-visual}
+s23_mu <- seq(-1.5, 3.5, length.out = 401)
+s23_prior <- dnorm(s23_mu, s23_m0, 1 / sqrt(s23_k0))
+s23_posterior <- dnorm(s23_mu, s23_mn, 1 / sqrt(s23_kn))
+plot(s23_mu, s23_posterior, type = "l", col = "#0072B2", lwd = 2,
+     xlab = "Mean", ylab = "Density")
+lines(s23_mu, s23_prior, col = "grey35", lty = 2, lwd = 2)
+legend("topright", c("Posterior", "Prior"), col = c("#0072B2", "grey35"),
+       lty = c(1, 2), lwd = 2, bty = "n")
+```
+
+The evidence needs the base-density terms as well as the normalizer
+ratio. **Extension:** update sequentially with `(0)` and then `(1,2)`;
+reverse the batches and verify the same final information coordinates.
+
+## Investigation — Combining batch posteriors {#investigate-23}
+
+Two analysts each start from the same prior. The first observes zero and
+the second observes one and two. Is agreement of the combined posterior
+mean with `s23_mn` a sufficient check?
+
+```{r s23-batches}
+s23_info <- function(x) c(k=length(x), km=sum(x))
+s23_base <- c(k=s23_k0, km=s23_k0*s23_m0)
+s23_left <- s23_base + s23_info(s23_x[1])
+s23_right <- s23_base + s23_info(s23_x[-1])
+stopifnot(sum(s23_x) == s23_info(s23_x)["km"])
+```
+
+Add the two posterior information vectors. Compare the implied mean and
+variance with the pooled update. Correct the combination and verify
+both coordinates. Change only the final observation from two to four.
+Which discrepancy was hidden in the first experiment, and why?
+
+---
+
+[Worked example index](../practice.html) ·
+[Separate handout — Incident rates and unequal exposure](homework-02.html)
+
+R `r getRversion()` · BayesComp `r utils::packageVersion('BayesComp')`

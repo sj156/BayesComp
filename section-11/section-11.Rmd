@@ -13,7 +13,7 @@ output:
     math_method: mathml
 ---
 
-Use one four-state posterior throughout the four subsections. Enumerate every state so that simulated paths can be checked against exact transition probabilities, distances and standard errors.
+Use the same four states throughout. The holding experiments replace the original posterior by a uniform target. Enumerate every state so that simulated paths can be checked against exact transition probabilities, distances and standard errors.
 
 ```{r setup}
 library(BayesComp)
@@ -33,9 +33,9 @@ bits <- rbind(c(0,0),c(0,1),c(1,0),c(1,1))
 distance <- as.matrix(dist(bits,method="manhattan"))
 Q <- (distance==1)/2
 mh <- function(proposal, target) {
-  # Both proposals used here are symmetric, including their diagonals.
-  stopifnot(isTRUE(all.equal(proposal,t(proposal))))
-  P <- proposal*outer(target,target,function(from,to) pmin(1,to/from))
+  stopifnot(all(target>0), min(proposal)>=0, max(abs(rowSums(proposal)-1))<1e-12)
+  proposed <- target*proposal
+  P <- pmin(proposed,t(proposed))/target
   diag(P) <- 0
   diag(P) <- 1-rowSums(P)
   dimnames(P) <- list(names(target),names(target))
@@ -50,6 +50,28 @@ print(c(outward=flow["00","01"],inward=flow["01","00"]))
 ```
 
 From $00$, $1/8$ goes to $01$ and $1/4$ to $10$. The remaining $5/8$ is a self-transition. A single chain path uses one row at a time. By multiplying **all** rows, we can compute the distribution from every starting state.
+
+## Investigation — One-way proposals {#investigate-111}
+
+For general proposals `mh` takes the smaller of the proposed stationary flows $\pi_i q_{ij}$ and $\pi_j q_{ji}$, then divides by $\pi_i$. Check that this gives the usual Hastings correction when $q_{ij}>0$. An edge with no reverse proposal must carry zero accepted flow, even if its forward probability is one.
+
+```{r directed-mh}
+around_square <- function(p) {
+  clockwise <- diag(4)[c(2,4,1,3),]
+  proposal <- p*clockwise+(1-p)*t(clockwise)
+  P <- mh(proposal,pi_s)
+  stopifnot(p>=0,p<=1)
+  if (p==1) stopifnot(max(abs(P-diag(4)))<1e-12)
+  flow <- pi_s*P
+  stopifnot(max(abs(flow-t(flow)))<1e-12)
+  stopifnot(min(P)>=-1e-12,max(abs(rowSums(P)-1))<1e-12,
+            max(abs(drop(pi_s %*% P)-pi_s))<1e-12)
+  P
+}
+stopifnot(max(abs(around_square(.5)-flip))<1e-12, all(diag(around_square(1))==1))
+```
+
+Predict the accessible states at $p=1$ before inspecting the matrix. For $p=1/2,3/4,1$, compare the stationary chance of moving with your edge calculation. Verify the two flows between $00$ and $01$ separately. Why does checking stationarity alone miss the problem at the endpoint?
 
 # 11.2 Convergence of distributions
 
@@ -79,6 +101,25 @@ legend("topright",c(state,"Uniform upper bound"),lty=c(1:4,3),
 ```
 
 The common mass is $43/64$. Every pair of two-step transitions can use the same draw from this component. After $m$ attempts the probability of missing all such draws is at most $(1-43/64)^m$.
+
+## Investigation — An exact answer after one update? {#investigate-112}
+
+Switch to the uniform target. The proposal `Q` already preserves this law. At each time keep one distribution per starting state.
+
+```{r holding-errors}
+flat <- setNames(rep(.25,4),state)
+hold <- function(eta) eta*diag(4)+(1-eta)*Q
+agreement <- as.numeric(bits[,1]==bits[,2])
+holding_error <- function(eta,n) {
+  law <- diag(4)
+  P <- hold(eta)
+  for (i in seq_len(n)) law <- law %*% P
+  data.frame(start=state,step=n,agreement=drop(law %*% agreement)-.5,
+             first_bit=drop(law %*% bits[,1])-.5,tv=rowSums(abs(law-.25))/2)
+}
+```
+
+Compare signed errors and total variation for times 0 through 8 at $\eta=1/2$ and $1/3$. Which events are already correct at time one? Check your recursion from each start. Repeat with $\eta=0$. Which error continues to alternate?
 
 # 11.3 Convergence speed and algorithm comparison
 
@@ -115,6 +156,10 @@ c(lag0=sum(pi_s*centered^2),lag1=sum(pi_s*centered*drop(flip %*% centered)))
 ```
 
 The package solves $(I-P+\mathbf 1\pi^\top)g=h-\pi(h)$, then computes $\sigma_h^2=2\sum_i\pi_i\{h_i-\pi(h)\}g_i-\operatorname{Var}_\pi(h)$. A negative sum of autocovariances reduces this variance. Under a *uniform* target with no holds the bits agree every other step, giving the correct long-run mean even though the marginal distribution oscillates.
+
+## Investigation — Precision for two functions {#investigate-113}
+
+Use the **uniform** law `flat` and the same `hold(eta)` as in the preceding investigation. Compare $\eta=1/4,1/3,1/2$. For each value apply `distances(hold(eta),flat,20)` and find the first time the largest distance is at most 0.1. Now use `finite_chain_precision(hold(eta),flat,h,400)` with the third argument set first to `fns$agreement` and then to `fns$first_bit`. Rank the kernels separately by their long-run variances for the two means. Do the two functions favor the same holding probability? Is that the one you would choose for fast convergence to the target?
 
 # 11.4 Monte Carlo precision and unbiased estimation
 
@@ -201,6 +246,22 @@ c(estimate=mean(runs[1,]),independent_mcse=sd(runs[1,])/sqrt(ncol(runs)),
 ```
 
 **Explore.** Change the posterior mass at $00$ and renormalize. Rebuild the two kernels and rerun the exact calculations. Which kernel gives the smaller Monte Carlo error for the quantity you actually report?
+
+## Investigation — Two ways of limiting the work {#investigate-114}
+
+Return to the original posterior. The independence kernel `uniform` uses a uniform **proposal**. Start at $00$ at time zero. Compute the expected agreement after each update.
+
+```{r retained-agreement}
+law_u <- c(1,0,0,0)
+expected_u <- numeric(400)
+for (i in seq_along(expected_u)) {
+  law_u <- drop(law_u %*% uniform)
+  expected_u[i] <- sum(law_u*agreement)
+}
+```
+
+1. For $b=0,\ldots,20$, compare the biases of two averages using entries `b+1` through `b+10` and `b+1` through 400, respectively. Use the same kernel for both. How many updates are needed to achieve the bias tolerance in the notes while keeping ten observations?
+2. Now estimate the probability of $00$. From `runs` retain the columns with `meeting` at most two. Compare their mean correction estimate with the full mean on the **same replicates**. Check both against the corresponding expectations. Would doubling the number of replicates remove the discrepancy?
 
 # Worked example — From lag covariance to Monte Carlo error {#practice-11}
 

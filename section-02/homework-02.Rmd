@@ -14,8 +14,8 @@ knitr::opts_chunk$set(echo = TRUE, warning = TRUE, message = FALSE,
                       fig.width = 7, fig.height = 4, digits = 4)
 ```
 
-The starter code uses the BayesComp package from this checkout. To install
-it, run `R CMD INSTALL BayesComp` from the repository root.
+The starter code uses the BayesComp package. From R, install it with
+`remotes::install_github("sj156/BayesComp")` if needed.
 
 **Concept.** A Poisson count updates an event rate through both the count
 and the exposure time. For prediction, uncertainty about the rate adds

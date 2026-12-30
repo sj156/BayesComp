@@ -1,5 +1,5 @@
 ---
-title: "Section 13 — Variational Bayes"
+title: "Section 14 — Variational Bayes"
 subtitle: "STA5001 R Computational Companion"
 author: "STA5001 Bayesian & Computational Statistics"
 output:
@@ -13,42 +13,47 @@ output:
     math_method: mathml
 ---
 
-# 13.1 Variational posterior approximation
-
-## Which contrasts lose uncertainty under a product fit?
-
-Start with the unit-variance Gaussian posterior from the opening slide, with correlation $r=0.9$. Its optimal Gaussian product has two independent factors with variance $1-r^2$. Plot 90% probability contours and the standard deviation of two contrasts.
-
-```{r projection, fig.width=8,fig.height=3.7}
-library(BayesComp)
-rho <- .9
-target <- matrix(c(1,rho,rho,1),2)
-product_cov <- diag(1-rho^2,2)
-circle <- cbind(cos(seq(0,2*pi,length.out=301)),sin(seq(0,2*pi,length.out=301)))
-contour90 <- function(S) sqrt(qchisq(.90,2))*circle %*% chol(S)
-par(mfrow=c(1,2),mar=c(4,4,1,1))
-plot(contour90(target),type="l",asp=1,xlab="First coordinate",ylab="Second coordinate",lwd=2)
-lines(contour90(product_cov),col="steelblue",lty=2,lwd=2)
-legend("topleft",c("Posterior","Product"),lty=1:2,col=c("black","steelblue"),bty="n")
-contrasts <- rbind(Sum=c(1,1),Difference=c(1,-1))
-contrast_sd <- function(S) sqrt(diag(contrasts %*% S %*% t(contrasts)))
-barplot(rbind(Posterior=contrast_sd(target),Product=contrast_sd(product_cov)),
-        beside=TRUE,col=c("grey40","steelblue"), legend.text=TRUE,
-        args.legend=list(bty="n"),ylab="Posterior standard deviation")
-```
-
-The product underestimates uncertainty for the sum and overestimates it for the difference. The same marginal variance error has different consequences in the two directions.
+# 14.1 A first variational fit {#variational-posterior-approximation}
 
 ## Reproduce a mixture sweep and test two starting values
 
-For the three points in the slides, enter the two initial centers and compute the right-component responsibilities. The prior supplies one unit of precision. All three observations contribute to both centers.
+Start the two centers at $-1$ and $1$ with equal variances. Compute the right-component responsibilities for the three observations in the notes. The prior supplies one unit of precision. All three observations contribute to both centers.
 
 ```{r soft-count}
+library(BayesComp)
 observations <- c(-1,0,1)
 right <- plogis(2*observations)
 data.frame(x=observations,right=right,left=1-right)
 c(precision=1+sum(right),mean=sum(observations*right)/(1+sum(right)))
 ```
+
+## Investigation — One observation or two? {#investigate-141}
+
+With three observations we can enumerate the eight allocations. Conditional on a row of the table, the two means are independent Normals with centers `u1`, `u2` and variances `v1`, `v2`. The probability in the last column uses the integrated likelihood for that row.
+
+```{r eight-allocations}
+allocation <- as.matrix(expand.grid(rep(list(1:2),3)))
+given_labels <- function(z) {
+  v <- 1/(1+tabulate(z,2))
+  u <- v*sapply(1:2,function(k) sum(observations[z==k]))
+  c(u1=u[1],u2=u[2],v1=v[1],v2=v[2],weight=prod(sqrt(v)*exp(u^2/(2*v))))
+}
+posterior_rows <- t(apply(allocation,1,given_labels))
+prob_row <- posterior_rows[,"weight"]/sum(posterior_rows[,"weight"])
+cbind(allocation,posterior_rows[,1:4],prob_row)
+draw_means <- function(n,independent=FALSE) {
+  index <- function() sample.int(8,n,replace=TRUE,prob=prob_row)
+  i <- index()
+  j <- if (independent) index() else i
+  cbind(rnorm(n,posterior_rows[i,"u1"],sqrt(posterior_rows[i,"v1"])),
+        rnorm(n,posterior_rows[j,"u2"],sqrt(posterior_rows[j,"v2"])))
+}
+```
+
+1. Compare `draw_means(n)` and `draw_means(n,TRUE)` with two independent draws from the limiting factors $N(0,2/5)$ in each row. Check the marginal variances and covariance. Which dependence disappears when you resample the row index?
+2. Using the same two means within a row, generate two future observations with independent labels and errors. Estimate the probability that the first exceeds one in absolute value and the covariance of the pair. Repeat with a fresh seed. Check the first probability by averaging Normal tails. Check the covariance by conditioning on the means. Why would redrawing the means between predictions change the comparison?
+
+## Starting values in a five-component mixture
 
 Now use the five-component experiment in the notes. Generate 500 observations from the stated unequal weights and within-component covariance $0.5I$. Fit the working model with equal weights, unit observation covariance and $N(0,10I)$ mean priors. At each sweep, update all responsibilities, then all component means and variances.
 
@@ -131,7 +136,7 @@ The symmetric start stops after two sweeps. Its ELBO is about 790 lower and its 
 
 # Worked example — How should a point between clusters affect both means? {#practice-13}
 
-The two starting values in §13.1 led to very different fits. Here we can
+The two starting values in §14.1 led to very different fits. Here we can
 follow a single observation through the updates. The point $-0.2$ begins
 closer to the left center. Will it still favor that center after 30 sweeps?
 
@@ -300,70 +305,32 @@ The prior shrinks each slightly toward zero, giving $-2.899$ and $2.303$.
 This calculation follows one initialization with fixed labels. The
 five-component example above shows why starting values matter.
 
-# 13.2 Gradient-based variational Bayes and structured approximations
+# 14.2 Theory and optimality {#cavi-convergence-and-posterior-accuracy}
 
-## What can a minibatch estimate without bias?
+## Which contrasts lose uncertainty under a product fit?
 
-Enumerate the three possible batches of size two from the opening three-point example. Scale the local sufficient statistics by $3/2$. Add the prior precision once. Compare the average estimated update with the full-data update.
+Start with the unit-variance Gaussian posterior from the projection example, with correlation $r=0.9$. Its optimal Gaussian product has two independent factors with variance $1-r^2$. Plot 90% probability contours and the standard deviation of two contrasts.
 
-```{r minibatch}
-batch <- combn(seq_along(right),2)
-estimates <- apply(batch,2,function(i) {
-  N <- 1.5*sum(right[i])
-  T <- 1.5*sum(right[i]*observations[i])
-  c(count=N,total=T,posterior_mean=T/(1+N))
-})
-cbind(mean_batch=rowMeans(estimates),
-      full=c(sum(right),sum(right*observations),sum(right*observations)/(1+sum(right))))
+```{r projection, fig.width=8,fig.height=3.7}
+rho <- .9
+target <- matrix(c(1,rho,rho,1),2)
+product_cov <- diag(1-rho^2,2)
+circle <- cbind(cos(seq(0,2*pi,length.out=301)),sin(seq(0,2*pi,length.out=301)))
+contour90 <- function(S) sqrt(qchisq(.90,2))*circle %*% chol(S)
+par(mfrow=c(1,2),mar=c(4,4,1,1))
+plot(contour90(target),type="l",asp=1,xlab="First coordinate",ylab="Second coordinate",lwd=2)
+lines(contour90(product_cov),col="steelblue",lty=2,lwd=2)
+legend("topleft",c("Posterior","Product"),lty=1:2,col=c("black","steelblue"),bty="n")
+contrasts <- rbind(Sum=c(1,1),Difference=c(1,-1))
+contrast_sd <- function(S) sqrt(diag(contrasts %*% S %*% t(contrasts)))
+barplot(rbind(Posterior=contrast_sd(target),Product=contrast_sd(product_cov)),
+        beside=TRUE,col=c("grey40","steelblue"), legend.text=TRUE,
+        args.legend=list(bty="n"),ylab="Posterior standard deviation")
 ```
 
-Only the count and weighted total average to the full-data values. For a conjugate Gaussian factor, update the natural parameters $(T,-(1+N)/2)$ toward their batch estimate, then transform to a mean and variance.
+The product underestimates uncertainty for the sum and overestimates it for the difference. The same marginal variance error has different consequences in the two directions.
 
-## Why can the two binomial gradients have opposite signs?
-
-For two successes in three trials, let $\beta=m+\varepsilon$, with unit prior and variational variances. At $m=0$, the prior KL slope is zero. The pathwise estimate differentiates the likelihood at the draw. The score estimate multiplies the score by the gain over the log likelihood at zero.
-
-```{r gradients,fig.width=7,fig.height=3.4}
-loglik <- function(b) 2*b-3*log1p(exp(b))
-set.seed(1312)
-noise <- rnorm(40000)
-gradient_pair <- function(b) cbind(pathwise=2-3*plogis(b),score=b*(loglik(b)-loglik(0)))
-one <- gradient_pair(1)
-g <- gradient_pair(noise)
-rbind(one_draw=one,average=colMeans(g),MCSE=apply(g,2,sd)/sqrt(nrow(g)))
-b <- seq(-2,2,length.out=201)
-matplot(b,gradient_pair(b),type="l",lty=1:2,col=c("steelblue","tomato"),lwd=2,
-        xlab="Fixed draw of beta",ylab="Estimate of the ELBO derivative")
-points(c(1,1),one,pch=c(16,17),col=c("steelblue","tomato"))
-abline(h=0,lty=3)
-legend("topleft",c("Pathwise","Score"),lty=1:2,col=c("steelblue","tomato"),bty="n")
-```
-
-At the displayed draw the slopes are $-0.193$ and $+0.140$. Their expectations both equal $0.5$. Compare the two Monte Carlo standard errors before choosing a number of draws.
-
-## Shared encoders and structured factors
-
-For the Gaussian encoder from the notes the separately optimal mean is $x/2$. Restrict the mean to $wx$. At $x=\pm2$, improving the shared weight from 0 to $1/4$ reduces the loss on **both** cases. Then recover the contrast variance from §13.1 by placing the correlated coordinates in the same block.
-
-```{r encoder-block}
-inputs <- c(-2,2)
-weights <- c(0,1/4,1/2)
-outer(inputs, weights, function(x,w) (w*x-x/2)^2)
-S <- diag(3)
-S[1,2] <- S[2,1] <- .9
-J <- solve(S)
-# For a Gaussian reverse-KL projection, invert each retained precision block.
-project_blocks <- function(blocks) {
-  V <- matrix(0,3,3)
-  for (idx in blocks) V[idx,idx] <- solve(J[idx,idx,drop=FALSE])
-  V
-}
-a <- c(1,1,0)
-sapply(list(pair12=list(1:2,3), pair13=list(c(1,3),2)),function(blocks)
-  drop(a %*% project_blocks(blocks) %*% a))
-```
-
-# 13.3 CAVI convergence and posterior accuracy
+## Does another sweep improve posterior accuracy?
 
 Recreate the two-block experiment. Start both means at 1 and both factor variances at $1-r^2$. Compare parallel and sequential sweeps. Measure distance **to the best product** using the sum of squared means divided by $2(1-r^2)$. The package also reports reverse KL to the full target.
 
@@ -399,11 +366,241 @@ data.frame(n=c(25,100,400), marginal_half_width=qnorm(.975)*sqrt(v/c(25,100,400)
 
 The interval width halves when $n$ quadruples. Coverage stays near 76% for the first mean and 99% for the difference. The constant reverse KL measures shape error after rescaling.
 
-# 13.4 Applications of variational inference
+## Investigation — Posterior spread and simulation error {#investigate-142}
+
+Return to the one-observation Gaussian experiment in §9.1. Use $\kappa_0=r=\sigma^2=1$ and add $m=0,1,10,50$ redundant observations. For $N=1000$ and $2000$, tabulate the exact posterior standard deviation, the optimal product standard deviation and the Monte Carlo standard error of the Gibbs mean. Use the correlation formula in the notes. For an independent check use repeated stationary paths from the transition below.
+
+```{r stationary-augmentation}
+gibbs_average <- function(m,N) {
+  rho <- m/(2+m)
+  theta <- rnorm(1,1,sqrt(.5))
+  kept <- numeric(N)
+  for (i in seq_len(N)) {
+    theta <- rnorm(1,1+rho*(theta-1),sqrt(.5*(1-rho^2)))
+    kept[i] <- theta
+  }
+  mean(kept)
+}
+```
+
+Which column, if used as a posterior standard deviation, would yield progressively narrower intervals simply because we ran a longer simulation?
+
+# 14.3 Practical methods {#gradient-based-variational-bayes-and-structured-approximations}
+
+## What can a minibatch estimate without bias?
+
+Enumerate the three possible batches of size two from the opening three-point example. Scale the local sufficient statistics by $3/2$. Add the prior precision once. Compare the average estimated update with the full-data update.
+
+```{r minibatch}
+batch <- combn(seq_along(right),2)
+estimates <- apply(batch,2,function(i) {
+  N <- 1.5*sum(right[i])
+  T <- 1.5*sum(right[i]*observations[i])
+  c(count=N,total=T,posterior_mean=T/(1+N))
+})
+cbind(mean_batch=rowMeans(estimates),
+      full=c(sum(right),sum(right*observations),sum(right*observations)/(1+sum(right))))
+```
+
+Only the count and weighted total average to the full-data values. For a conjugate Gaussian factor, update the natural parameters $(T,-(1+N)/2)$ toward their batch estimate, then transform to a mean and variance.
+
+## Investigation — Changing batch probabilities {#investigate-143}
+
+The columns of `batch` are $(1,2)$, $(1,3)$ and $(2,3)$. Suppose their probabilities are now $1/6$, $1/3$ and $1/2$. Use the same data and responsibilities.
+
+```{r unequal-batches}
+batch_prob <- c(1/6,1/3,1/2)
+inclusion <- sapply(1:3,function(i) sum(batch_prob[colSums(batch==i)>0]))
+```
+
+1. Compare `drop(estimates %*% batch_prob)` with the full count, weighted total and mean. Which sufficient statistics have changed in expectation? Predict the direction from the observation most often included.
+2. Replace the multiplier $3/2$ on each local contribution by the reciprocal of its inclusion probability. Check the expected count and total again. Weight each updated mean by the product of its batch probability and its estimated precision. Normalize the weights. Does your identity hold for the corrected totals? Does it hold with batch probabilities alone?
+
+## Why can the two binomial gradients have opposite signs?
+
+For two successes in three trials, let $\beta=m+\varepsilon$, with unit prior and variational variances. At $m=0$, the prior KL slope is zero. The pathwise estimate differentiates the likelihood at the draw. The score estimate multiplies the score by the gain over the log likelihood at zero.
+
+```{r gradients,fig.width=7,fig.height=3.4}
+loglik <- function(b) 2*b-3*log1p(exp(b))
+set.seed(1312)
+noise <- rnorm(40000)
+gradient_pair <- function(b) cbind(pathwise=2-3*plogis(b),score=b*(loglik(b)-loglik(0)))
+one <- gradient_pair(1)
+g <- gradient_pair(noise)
+rbind(one_draw=one,average=colMeans(g),MCSE=apply(g,2,sd)/sqrt(nrow(g)))
+b <- seq(-2,2,length.out=201)
+matplot(b,gradient_pair(b),type="l",lty=1:2,col=c("steelblue","tomato"),lwd=2,
+        xlab="Fixed draw of beta",ylab="Estimate of the ELBO derivative")
+points(c(1,1),one,pch=c(16,17),col=c("steelblue","tomato"))
+abline(h=0,lty=3)
+legend("topleft",c("Pathwise","Score"),lty=1:2,col=c("steelblue","tomato"),bty="n")
+```
+
+At the displayed draw the slopes are $-0.193$ and $+0.140$. Their expectations both equal $0.5$. Compare the two Monte Carlo standard errors before choosing a number of draws.
+
+## Shared encoders and structured factors
+
+For the Gaussian encoder from the notes the separately optimal mean is $x/2$. Restrict the mean to $wx$. At $x=\pm2$, improving the shared weight from 0 to $1/4$ reduces the loss on **both** cases. Then recover the contrast variance from §14.2 by placing the correlated coordinates in the same block.
+
+```{r encoder-block}
+inputs <- c(-2,2)
+weights <- c(0,1/4,1/2)
+outer(inputs, weights, function(x,w) (w*x-x/2)^2)
+S <- diag(3)
+S[1,2] <- S[2,1] <- .9
+J <- solve(S)
+# For a Gaussian reverse-KL projection, invert each retained precision block.
+project_blocks <- function(blocks) {
+  V <- matrix(0,3,3)
+  for (idx in blocks) V[idx,idx] <- solve(J[idx,idx,drop=FALSE])
+  V
+}
+a <- c(1,1,0)
+sapply(list(pair12=list(1:2,3), pair13=list(c(1,3),2)),function(blocks)
+  drop(a %*% project_blocks(blocks) %*% a))
+```
+
+# 14.4 Applications of variational inference
+
+## Investigation — Which words can we predict? {#investigate-144}
+
+An editor has hidden half an article. Could a good score come entirely from seeing the *same* words earlier? Use the [Associated Press collection](https://github.com/blei-lab/lda-c/tree/master/example) from the lecture. The 1,000-word vocabulary and the eight fitted topics use only the 1,920 training articles. Leave these fixed throughout. Each of the 326 test articles supplies context and hidden counts.
+
+**Two tests.** For the first test sample half of the tokens without replacement. For the second, sample half of the distinct word types and reveal all their occurrences. The file `train-topics.R` constructs the two splits from `ap-counts.csv.gz` and defines the local Dirichlet update `infer`. Sourcing it skips the global fit. To rebuild `ap-fit.rds`, run `Rscript train-topics.R` in this folder.
+
+```{r frozen-topics}
+source("train-topics.R",local=TRUE)
+topics <- readRDS("ap-fit.rds")
+stopifnot(identical(terms,topics$terms))
+L <- topics$lambda
+E <- elog(L)
+word <- sweep(L,2,colSums(L),"/")
+head(test[[1]][,c("term","seen","held")])
+head(by_type[[1]][,c("term","seen","held")])
+```
+
+For a new article, infer the topic proportions from its visible words alone. Compare the log score with pooled frequencies estimated on the training data. In a control calculation give every article the prior mean topic proportions. What does this control retain? The repetition predictor adds 20 prior counts allocated according to the pooled frequencies.
+
+```{r topic-test}
+gains <- function(d) {
+  keep <- d$seen>0
+  g <- infer(d$index[keep],d$seen[keep],E)$g
+  f <- word[d$index,,drop=FALSE]
+  base <- pooled[d$index]
+  predictions <- cbind(repetition=(d$seen+20*base)/(sum(d$seen)+20),
+                        context=drop(f %*% (g/sum(g))), common=rowMeans(f))
+  c(tokens=sum(d$held),colSums(d$held*log(predictions/base)))
+}
+score <- function(articles) {
+  a <- t(vapply(articles,gains,numeric(4)))
+  colSums(a[,-1])/sum(a[,1])
+}
+round(rbind(tokens=score(test),types=score(by_type)),3)
+```
+
+**Investigation.** Prove that every occurrence of an unseen type in an article has the same log gain for the repetition predictor. Compare the two tests after giving each article equal weight. Estimate the uncertainty of the gain from context over the common-proportions rule by resampling *articles* in pairs, keeping the training fit fixed. Which source of variation is missing from this comparison?
+
+## Investigation — Can we improve a code without changing a generator? {#investigate-144-digit}
+
+Use a model trained on 1,347 binarized [UCI optical digits](https://archive.ics.uci.edu/dataset/80/optical+recognition+of+handwritten+digits). Each row of `digits-test.csv` contains two encoder means, two log standard deviations and the 64 pixels of one held-out image. The two remaining files hold decoder weights, with intercepts in the last row. The script `fit-digits.py` reproduces the split by image and the fitted parameters. The notebook uses the saved fit.
+
+**One image.** Set $q=N(m,\mathrm{diag}(s_1^2,s_2^2))$. We will change the four parameters $(m,\log s)$ for this image. Integrate over two independent standard Normals by a product quadrature rule. The nodes and weights below come from the eigenvalues and squared first components of the normalized eigenvectors of the Normal quadrature matrix.
+
+```{r fixed-decoder}
+read.matrix <- function(file) as.matrix(read.csv(file,header=FALSE))
+digits <- read.matrix("digits-test.csv")
+hidden <- read.matrix("digits-hidden.csv")
+output <- read.matrix("digits-output.csv")
+decode <- function(z) {
+  h <- tanh(cbind(z,1) %*% hidden)
+  cbind(h,1) %*% output
+}
+rule <- function(n) {
+  J <- matrix(0,n,n)
+  J[cbind(1:(n-1),2:n)] <- sqrt(1:(n-1))
+  e <- eigen(J+t(J),symmetric=TRUE)
+  w <- e$vectors[1,]^2
+  list(z=as.matrix(expand.grid(e$values,e$values)),w=as.vector(outer(w,w)))
+}
+lower.bound <- function(a,y,G) {
+  m <- a[1:2]
+  s <- exp(a[3:4])
+  z <- sweep(sweep(G$z,2,s,"*"),2,m,"+")
+  t <- decode(z)
+  loglik <- drop(t %*% y) - rowSums(pmax(t,0)+log1p(exp(-abs(t))))
+  penalty <- sum(m^2+s^2-1-2*log(s))/2
+  sum(G$w*loglik)-penalty
+}
+i <- 1
+a <- digits[i,1:4]
+y <- digits[i,-(1:4)]
+G <- rule(16)
+fit.local <- optim(a,lower.bound,y=y,G=G,method="BFGS",control=list(fnscale=-1))
+b <- fit.local$par
+stopifnot(fit.local$convergence==0)
+assess <- function(u) c(u,ELBO=lower.bound(u,y,G),check=lower.bound(u,y,rule(32)))
+round(rbind(encoder=assess(a),local=assess(b)),3)
+```
+
+**What changed?** Display the decoder's pixel probabilities at each posterior mean. A reconstruction at the mean differs from an average over the codes. The last panel uses one prior draw, held fixed throughout.
+
+```{r digit-comparison,fig.width=7,fig.height=2.2}
+set.seed(144)
+z0 <- rnorm(2)
+pixels <- plogis(decode(rbind(a[1:2],b[1:2],z0)))
+par(mfrow=c(1,4),mar=c(.1,.2,1.8,.2))
+draw <- function(x,label) {
+  image(matrix(x,8,8)[,8:1],zlim=c(0,1),col=gray.colors(64,1,0),
+        axes=FALSE,asp=1,main=label)
+}
+draw(y,"Observed")
+draw(pixels[1,],"Encoder")
+draw(pixels[2,],"Local fit")
+draw(pixels[3,],"Prior draw")
+```
+
+**Investigation.** Change the image and repeat the calculation. Use the two quadrature orders to judge how much of the ELBO gain you can resolve. Which difference between posterior KL divergences have you estimated? Which KL enters the penalty in the code? Explain why a large gain could coexist with exactly the same generated images if you used the same prior draws and uniforms for the pixels.
+
+## Investigation — Which title comes next? {#investigate-144-movie}
+
+For two withheld favorites, compare lists that place them at ranks $(3,4)$ and $(1,5)$. Recall counts how many appear on the first screen. Normalized discounted cumulative gain (NDCG) gives more credit to higher positions.
+
+```{r first-screen}
+quality <- function(r,k=4) {
+  gain <- function(rank) sum(1/log2(1+rank))
+  c(recall=mean(r<=k),NDCG=gain(r[r<=k])/gain(seq_len(min(k,length(r)))))
+}
+rbind(A=quality(c(3,4)),B=quality(c(1,5)))
+```
+
+**The time of prediction.** Consider a short illustrative viewing history, recorded from left to right. Withhold the fourth choice. Compare a split that reveals every other choice with one made just before the fourth choice. In both cases the target is the same. Which titles were eligible to appear on the screen?
+
+```{r next-view}
+history <- c("A","C","B","F","E","D")
+when <- 4L
+catalog <- LETTERS[1:7]
+visible <- list(leave.one.out=history[-when],chronological=history[seq_len(when-1)])
+data.frame(history=sapply(visible,paste,collapse=" "),
+           candidates=sapply(visible,function(v) paste(setdiff(catalog,v),collapse=" ")))
+```
+
+**Investigation.** Suppose the display order among eligible titles is alphabetical. Find the rank of the target under each split. Recompute both measures at two positions. Separate the effect of the candidate set from the effect of changing the encoder input. If the global model was fitted to events after the cutoff, would restricting this viewer's history suffice? Specify a test for new viewers with no history.
+
+**Extension.** For two eligible titles with scores $b-z^2$ and zero, the first probability at the mean of $N(0,v)$ is constant. Compare it with the averaged probability below. Explain the limiting answer as $v$ grows and locate a reversal for a value of $b$ of your choice.
+
+```{r rank-at-mean}
+first <- function(v,b=1) integrate(function(u)
+  plogis(b-v*u^2)*dnorm(u),-Inf,Inf)$value
+v <- c(0,1,2,4,8)
+cbind(variance=v,at.mean=plogis(1),averaged=vapply(v,first,numeric(1)))
+```
+
+# Further examples
+
 
 ## Which observations belong to the same palette?
 
-In the ImageCLEF study, each image is represented by a 576-bin color histogram. The fitted mixture uses 30 palettes. Use the **two-dimensional teaching mixture** from §13.1 to inspect the same assignment mechanism with known inputs. Compute the fitted responsibility margin between the best and second-best components. Circle the most ambiguous points and compare their positions with the estimated centers.
+In the ImageCLEF study, each image is represented by a 576-bin color histogram. The fitted mixture uses 30 palettes. Use the **two-dimensional teaching mixture** from §14.1 to inspect the same assignment mechanism with known inputs. Compute the fitted responsibility margin between the best and second-best components. Circle the most ambiguous points and compare their positions with the estimated centers.
 
 ```{r palette-ambiguity,fig.width=6,fig.height=4}
 m <- random$centres

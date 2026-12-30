@@ -1,0 +1,542 @@
+---
+title: "Section 8 — Metropolis–Hastings Sampling"
+subtitle: "STA5001 R Computational Companion"
+author: "STA5001 Bayesian & Computational Statistics"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: show
+    code_download: true
+    self_contained: true
+    math_method: mathml
+---
+
+# 8.1 Constructing a Metropolis–Hastings update
+
+Fix the eight school effects and their common center. The residual sum of squares is $Q=200$. With a half-normal scale prior of scale 10, the conditional target for $\tau>0$ is proportional to $\tau^{-8}\exp[-Q/(2\tau^2)-\tau^2/200]$. Compare the same proposal $5\to6$ under two mechanisms.
+
+```{r schools-scale-proposal,fig.cap="The current and proposed scales have different relative heights under the target and the independence proposal. Each curve is scaled to its own peak."}
+library(BayesComp)
+scale_log_target <- function(tau) -8*log(tau)-100/tau^2-tau^2/200
+log_g <- function(tau) dgamma(tau,shape=6,rate=1.2,log=TRUE)
+lp <- scale_log_target(c(5,6))
+log_alpha <- c(walk=mh_log_acceptance(lp[1],lp[2]),
+               independence=mh_log_acceptance(lp[1],lp[2],log_g(6),log_g(5)))
+print(cbind(acceptance=exp(log_alpha), recorded=ifelse(log(.8)<log_alpha,6,5)))
+stopifnot(abs(exp(log_alpha[1])-.74725)<.0001, exp(log_alpha[2])>.996)
+v <- seq(1,12,length.out=400)
+curves <- cbind(scale_log_target(v),log_g(v))
+matplot(v,exp(sweep(curves,2,apply(curves,2,max))),type="l",lwd=2,
+        col=c("#266380","#A64C28"),xlab="Scale",ylab="Relative density")
+abline(v=c(5,6),lty=3)
+legend("topright",c("Target","Gamma proposal"),lty=1:2,col=c("#266380","#A64C28"),bty="n")
+```
+
+The Gamma proposal density is higher at 5 than at 6. The reverse-to-forward correction raises the acceptance probability to about 0.997.
+
+## Investigation — Scale priors and holding times {#investigate-81}
+
+**A conditional walk.** Keep $Q=200$ and the half-Normal prior above.
+Use the conditional log kernel on the original scale. At nonpositive
+proposals reject immediately.
+
+```{r holding-start}
+conditional_mass <- function(t) exp(scale_log_target(t) - scale_log_target(5))
+walk_reference <- integrate(conditional_mass, 5.5, Inf)$value /
+                  integrate(conditional_mass, 0, Inf)$value
+stopifnot(0 < walk_reference, walk_reference < 1)
+```
+
+From 2 and 12, use distinct seeds for two 30,000-step Gaussian walks
+with proposal SD 1.8. Record the state and the acceptance indicator
+after **every** proposal. Plot running estimates of the probability
+above 5.5, once using all states and once using only accepted arrivals.
+Use proposal number on both horizontal axes. Which curves approach
+the quadrature value? Compare the lengths of visits on either side
+of the threshold.
+
+**A different prior for Eight Schools.** Now update the effects and
+center too. Keep $\eta\sim N(0,400)$ and replace the half-Normal
+prior by a half-$t_4$ prior with scale 10. The following kernel is
+for quadrature in $\log\tau$ with the effects and center integrated
+out. The MH step within a sweep conditions on their new values.
+
+```{r half-t-start}
+data("eight_schools", package="BayesComp")
+y8 <- setNames(eight_schools$effect, eight_schools$school)
+s8 <- setNames(eight_schools$se^2, eight_schools$school)
+half_t_log <- function(tau) log(2/10) + dt(tau/10, df=4, log=TRUE)
+log_marginal8 <- function(z) {
+  tau <- exp(z)
+  school_means_log_likelihood(tau, y8, s8, m0=0, v0=400) + half_t_log(tau) + z
+}
+stopifnot(length(y8)==8, all(is.finite(log_marginal8(c(-4, 0, 4)))))
+```
+
+1. Adapt the [paired school sampler](../section-07/section-07.html)
+   to propose $\log\tau$ with Gaussian increment SD 0.35 after updating
+   the effects and center. Use the conditional kernel from Section 8.1.
+   Start $(\eta,\tau)$ at $(0,2)$ and $(0,12)$ with independent seeds.
+   Keep the new effects and center even when the scale proposal fails.
+2. After 2,000 initial sweeps per chain, use 40,000 further sweeps to
+   estimate $\Pr(\tau>10\mid y)$, the posterior mean of
+   $225/(225+\tau^2)$ and $\Pr(\theta_G>\theta_A\mid y)$. Inspect
+   the scale traces for long visits near zero.
+3. For each summary use the corresponding conditional expectation
+   and `log_marginal8` to compute an independent quadrature reference.
+   For the school contrast use `school_means_conditional` as in
+   Section 6.3. Subtract a common log maximum, split the integral at
+   $\log 10$ for the first summary and widen the initial range
+   $[-8,8]$ to check stability. Reassess discrepancies after Section
+   8.4. Which comparison would be misleading if you reused the
+   half-Normal benchmarks?
+
+# 8.2 Invariance and convergence of MH updates
+
+A two-state target has probabilities $(1/3,2/3)$. The symmetric proposal switches states with probability one half. Calculate the complete transition matrix, including all rejections on its diagonal.
+
+```{r balanced-flows,fig.cap="Starting from either state, the probability of state 1 approaches two thirds."}
+target <- c(1/3,2/3)
+P <- matrix(0,2,2)
+for (i in 1:2) {
+  j <- 3-i
+  P[i,j] <- .5*exp(mh_log_acceptance(log(target[i]),log(target[j])))
+  P[i,i] <- 1-P[i,j]
+}
+flow <- diag(target)%*%P
+print(P); print(flow)
+stopifnot(max(abs(flow-t(flow))) < 1e-12,
+          max(abs(drop(target%*%P)-target))<1e-12)
+p1 <- c(0,1); history <- matrix(p1,2,8)
+for (j in 2:8) history[,j] <- (1-history[,j-1])*P[1,2]+history[,j-1]*P[2,2]
+matplot(0:7,t(history),type="b",pch=c(16,1),lty=1:2,col=c("#266380","#A64C28"),
+        xlab="Transition",ylab="Probability of state 1")
+abline(h=target[2],lty=3)
+legend("right",c("Start 0","Start 1"),lty=1:2,col=c("#266380","#A64C28"),bty="n")
+```
+
+Both flows across the edge equal $1/6$. After each transition, the distance of the state-1 probability from $2/3$ shrinks by a factor of four.
+
+## Investigation — An asymmetric switch {#investigate-82}
+
+Replace the proposal by switching probabilities 1 from state 0 and
+$1/2$ from state 1. Check both matrices from the lecture exercise
+against `target`. For each matrix repeat the plot from both starts,
+drawing the desired probability and the actual invariant probability
+as reference lines. Which calculation distinguishes a wrong limit
+from a transient discrepancy?
+
+# 8.3 Designing and comparing proposals
+
+## Can a high acceptance rate hide slow exploration?
+
+Target a standard normal density with a symmetric Gaussian random walk. The proposal densities cancel, so the log acceptance ratio is half the decrease in squared distance from zero. Start in stationarity and count rejected proposals as zero displacement. Which scale gives the smallest Monte Carlo error for the mean?
+
+```{r, fig.width=7, fig.height=4}
+library(BayesComp)
+set.seed(5001)
+walk <- function(scale) {
+  x <- numeric(20000)
+  x[1] <- rnorm(1)
+  for (i in 2:length(x)) {
+    old <- x[i-1]
+    z <- rnorm(1, old, scale)
+    x[i] <- if (log(runif(1)) < (old^2-z^2)/2) z else old
+  }
+  c(accept = mean(diff(x)!=0), jump = mean(diff(x)^2),
+    batch_precision(x, 400)[1:2])
+}
+scales <- c(.2, .5, 1, 2.4, 5, 10)
+out <- t(sapply(scales, walk))
+cbind(scales, out)
+plot(scales, out[,"jump"], type="b", log="x", pch=19,
+     xlab="Proposal standard deviation", ylab="Mean squared jump")
+```
+
+Small proposals move often but cover little ground. Large proposals frequently land in the tails and leave the state unchanged. Compare the peak of the jump curve with the smallest estimated standard error.
+
+## Proposal shape in the lake-acidity mixture
+
+Use the 155 log acidity measurements from the EPA Eastern Lake Survey in north-central Wisconsin, as tabulated by Richardson and Green from the survey described by Crawford et al. (1992). Fit the two-Gaussian mixture from the lecture. The five coordinates are a logit weight, two means centered at 5, and two log standard deviations. Independent Gaussian prior SDs are $2,2,2,0.75,0.75$, with log-SD prior centers $\log(0.6)$. Compare two fixed random walks at the same number of likelihood evaluations.
+
+```{r lake-proposals,fig.cap="Top: the 155 observations and a mixture evaluated at the fitted mode. Bottom: traces of the same predictive probability from two fixed random walks.",fig.height=6}
+get_data <- function(name) read.csv(system.file("extdata",name,package="BayesComp",mustWork=TRUE))
+lake <- get_data("rg-lake-acidity.csv")$log_acidity_index
+prior_mean <- c(0,0,0,log(.6),log(.6)); prior_sd <- c(2,2,2,.75,.75)
+lake_lp <- function(b) {
+  f1 <- plogis(b[1],log.p=TRUE) + dnorm(lake,5+b[2],exp(b[4]),log=TRUE)
+  f2 <- plogis(-b[1],log.p=TRUE) + dnorm(lake,5+b[3],exp(b[5]),log=TRUE)
+  m <- pmax(f1,f2)
+  sum(m+log(exp(f1-m)+exp(f2-m))) + sum(dnorm(b,prior_mean,prior_sd,log=TRUE))
+}
+mode_fit <- optim(c(0,-.8,1.2,log(.4),log(.7)),function(b) -lake_lp(b),
+                  method="BFGS",hessian=TRUE)
+stopifnot(mode_fit$convergence==0)
+fit_mode <- mode_fit$par
+L <- t(chol(solve(mode_fit$hessian)))
+run_walk <- function(start,proposal,log_density,n) {
+  x <- start; value <- log_density(x); draws <- matrix(0,n,length(x))
+  for (i in seq_len(n)) {
+    z <- x+drop(proposal%*%rnorm(length(x))); candidate <- log_density(z)
+    if (log(runif(1)) < mh_log_acceptance(value,candidate)) {
+      x <- z; value <- candidate
+    }
+    draws[i,] <- x
+  }
+  draws
+}
+set.seed(8301)
+comparison <- list(isotropic=run_walk(fit_mode,diag(.1,5),lake_lp,5000),
+                   shaped=run_walk(fit_mode,L*.9,lake_lp,5000))
+pred <- function(b) {
+  w <- plogis(b[,1])
+  w*pnorm(4.5,5+b[,2],exp(b[,4]))+(1-w)*pnorm(4.5,5+b[,3],exp(b[,5]))
+}
+predictive <- sapply(comparison,pred)
+print(sapply(1:2,function(j) batch_precision(predictive[501:5000,j],100)))
+par(mfrow=c(2,1),mar=c(3.4,4,1.2,1))
+hist(lake,freq=FALSE,breaks=20,col="grey85",border="white",main="",xlab="Log acidity index")
+curve(plogis(fit_mode[1])*dnorm(x,5+fit_mode[2],exp(fit_mode[4]))+
+      plogis(-fit_mode[1])*dnorm(x,5+fit_mode[3],exp(fit_mode[5])),add=TRUE,col="#266380",lwd=2)
+matplot(predictive[1:600,],type="l",lty=1:2,col=c("#266380","#A64C28"),
+        xlab="Transition",ylab="P(new value < 4.5)")
+legend("topright",names(comparison),lty=1:2,col=c("#266380","#A64C28"),bty="n")
+```
+
+Both walks start at the same local fit. Their batch errors describe exploration in these runs. Mixtures may also have other high-density regions. The slides compare repeated runs and proposals centered on both distinct fits for the broad-component probability.
+
+
+### Investigation — One predictive event {#investigate-83}
+
+For each lake proposal repeat the comparison from dispersed starts
+and independent seeds. Hold the event fixed at log acidity below 4.5.
+Count one new likelihood evaluation per proposal, caching the current
+value. Report the estimated probability and its batch MCSE at equal
+evaluation counts. Does the ordering by squared displacement agree
+with the ordering by predictive precision? Check whether different
+runs visit the same regions before interpreting their MCSEs.
+
+# 8.4 MCMC diagnostics and efficiency {#investigate-84}
+
+## Investigation — A mean and a tail
+
+<span id="investigation"></span>Return to the standard Gaussian walk in Section 8.3. The function
+below keeps complete paths and permits starts away from stationarity.
+
+```{r precision-start}
+gaussian_path <- function(start, scale, seed, n=22000L) {
+  set.seed(seed)
+  x <- start
+  states <- numeric(n)
+  for (i in seq_len(n)) {
+    z <- rnorm(1, x, scale)
+    if (log(runif(1)) < (x^2-z^2)/2) x <- z
+    states[i] <- x
+  }
+  states
+}
+precision_plan <- expand.grid(start=c(-4, 0, 4), scale=scales, repeat_id=1:3)
+precision_plan$seed <- 8400 + seq_len(nrow(precision_plan))
+trial <- gaussian_path(-4, .5, precision_plan$seed[1])
+stopifnot(length(trial)==22000, all(is.finite(trial)))
+```
+
+1. Use each row of `precision_plan` for a separate run. Compare the
+   first 2,000 transitions across starts. After this initial period
+   compare trace plots and running averages of $X$ and
+   $\mathbf{1}\{X>1.96\}$ with zero and `pnorm(-1.96)`.
+2. Apply `batch_precision` to each quantity separately, with batch
+   lengths 100, 200 and 400 **within each chain**. Compare the MCSEs
+   with variation across independent runs. Which scales change rank
+   between the mean and tail? What would a zero estimated error mean
+   if no tail visits occurred?
+3. From the first 10,000 retained states predict the run length needed
+   to halve each MCSE. Extend a run to test the prediction. Relate the
+   assumptions to the Galaxy Zoo precision exercise. As an extension, repeat the calculation for the 90th percentile. Which indicator and which density value enter its Monte Carlo error?
+
+## Investigation — Matched proposal counts
+
+Use the daily-count model from Section 6.2. The likelihood below
+omits the same constant throughout. Count one evaluation for each
+new rate, including proposals rejected by either sampler.
+
+```{r matched-count-start}
+count_logL <- function(x) 28*log(x) - 52*log(x+2)
+count_g <- function(x) pnbinom(25, size=14, mu=7*x, lower.tail=FALSE)
+count_max <- count_logL(7/3)
+count_kernel <- function(x) dgamma(x, 2, rate=1)*exp(count_logL(x)-count_max)
+set.seed(8481)
+N_count <- 60000L
+rates <- rgamma(N_count, 2, rate=1)
+log_w <- count_logL(rates) - count_max
+log_u <- log(runif(N_count))
+stopifnot(max(log_w) < 1e-12)
+```
+
+1. Use the same `rates` for rejection sampling, self-normalized
+   importance sampling and independence MH. For the two acceptance
+   rules use the same `log_u`. Start MH at 2, caching its initial
+   likelihood separately. Track its running estimates and repeat
+   from another start with independent random numbers.
+2. Estimate $\Pr(\lambda>3\mid y,H_1)$ and the mean of `count_g`
+   under each method. Check both by integrating `count_kernel`
+   with and without the corresponding function. Split the first
+   integral at 3. For rejection sampling report the accepted count.
+   For MH also compute the two estimates from accepted arrivals only.
+3. Compare the iid standard error for accepted rejection draws, the
+   self-normalized weight formula of Section 6.3 and within-chain
+   batch errors for MH. Assess stability under independent repetitions.
+   Since methods share proposals within a repetition, use differences
+   **within** repetitions to assess agreement. Does the same method
+   have the smallest error for both summaries?
+
+# 8.5 Metropolis–Hastings applications
+
+## Bioassay risk at two doses
+
+Five animals at each of four doses give the grouped binomial responses below (Racine et al., 1986). Give the intercept and slope independent $N(0,4)$ priors. Use a fixed Gaussian random walk and compare the mean dose-risk difference with a deterministic posterior grid.
+
+```{r bioassay,fig.cap="Observed bioassay proportions and the fitted response curve. The lines enclose pointwise 95% posterior credible intervals for mortality probability."}
+dose <- c(-.86,-.30,-.05,.73); deaths <- c(0,1,3,5)
+bio_lp <- function(b) sum(dbinom(deaths,5,plogis(b[1]+b[2]*dose),log=TRUE))+
+  sum(dnorm(b,0,2,log=TRUE))
+fit <- optim(c(0,1),function(b) -bio_lp(b),method="BFGS",hessian=TRUE)
+set.seed(8401)
+bio <- run_walk(fit$par,1.45*t(chol(solve(fit$hessian))),bio_lp,21000)[1001:21000,]
+risk <- function(a,b,x) plogis(a+b*x)
+delta <- risk(bio[,1],bio[,2],.73)-risk(bio[,1],bio[,2],-.30)
+reference <- function(step) {
+  g <- expand.grid(a=seq(-10,10,by=step),b=seq(-10,14,by=step))
+  log_mass <- dnorm(g$a,0,2,log=TRUE)+dnorm(g$b,0,2,log=TRUE)
+  for(k in seq_along(dose))
+    log_mass <- log_mass+dbinom(deaths[k],5,risk(g$a,g$b,dose[k]),log=TRUE)
+  w <- exp(log_mass-max(log_mass)); w <- w/sum(w)
+  sum(w*(risk(g$a,g$b,.73)-risk(g$a,g$b,-.30)))
+}
+ref <- reference(.08)
+print(c(batch_precision(delta,200)[c("mean","mcse")],quantile(delta,c(.025,.975)),grid=ref))
+stopifnot(abs(ref-reference(.16))<.0001, abs(ref-.592)<.001)
+d <- seq(-.86,.73,length.out=75)
+ci <- sapply(d,function(v) quantile(risk(bio[,1],bio[,2],v),c(.025,.5,.975)))
+matplot(d,t(ci),type="l",lty=c(2,1,2),col="#266380",lwd=c(1,2,1),
+        xlab="Log dose",ylab="Death probability",ylim=c(0,1))
+points(dose,deaths/5,pch=16,col="#A64C28")
+```
+
+### A gradient-informed proposal on the same bioassay target
+
+Use the mode curvature as a fixed covariance matrix $C$. Given a current vector $x$, a MALA candidate has mean $x+(h/2)C\nabla\log\pi(x)$ and covariance $hC$. Since the reverse mean depends on the new state, include both proposal densities in the acceptance step. Compare errors for the same clinical contrast.
+
+```{r bioassay-mala}
+design <- cbind(1,dose); metric <- solve(fit$hessian); h <- .9
+noise_chol <- chol(h*metric)
+grad <- function(b) drop(crossprod(design,deaths-5*plogis(design%*%b)))-b/4
+drift <- function(b) b+drop((h/2)*metric%*%grad(b))
+# Identical Gaussian covariance in both directions, so constants cancel.
+log_q <- function(to,center) -.5*sum(forwardsolve(t(noise_chol),to-center)^2)
+set.seed(8402); b <- fit$par; lp <- bio_lp(b); m <- drift(b)
+mala_delta <- numeric(21000); accepted <- logical(21000)
+for(i in seq_along(mala_delta)) {
+  z <- m+drop(t(noise_chol)%*%rnorm(2)); next_lp <- bio_lp(z); next_m <- drift(z)
+  log_a <- mh_log_acceptance(lp,next_lp,log_q(z,m),log_q(b,next_m))
+  if(log(runif(1))<log_a) {
+    b <- z; lp <- next_lp; m <- next_m; accepted[i] <- TRUE
+  }
+  mala_delta[i] <- risk(b[1],b[2],.73)-risk(b[1],b[2],-.30)
+}
+mala_sum <- batch_precision(mala_delta[1001:21000],200)
+print(rbind(random_walk=batch_precision(delta,200)[c("mean","mcse")],
+            mala=mala_sum[c("mean","mcse")]))
+stopifnot(abs(mala_sum["mean"]-ref)<5*mala_sum["mcse"])
+```
+
+Both chains receive 20,000 retained transitions. A MALA step also evaluates a candidate gradient. Compare elapsed time or evaluation cost when choosing a sampler for a larger model.
+
+The posterior mean risk increase between the two specified doses is about 59 percentage points. Compute each difference from the same coefficient pair to preserve posterior dependence.
+
+## Worked example — A random walk for booking cancellations {#practice-08}
+
+### How does lead time affect the probability of cancellation? {#hw09-q1}
+
+*Fall 2026 · HW 9, Q1(a–b)*
+
+We keep the bioassay example's idea of comparing two probabilities
+but switch to a probit link. For independent observations given
+$\beta\sim N_2(0,4I_2)$, the probability of cancellation is
+$p(x_i;\beta)=\Phi(\beta_0+\beta_1x_i)$. Here $X$ has rows $(1,x_i)$.
+Write $\eta=X\beta$ and $s_i=2y_i-1$. Each non-cancellation contributes
+$1-\Phi(\eta_i)=\Phi(-\eta_i)$, so the log posterior up to a constant is
+$$
+\ell(\beta)=\sum_i\log\Phi(s_i\eta_i)-\beta^\top\beta/8.
+$$
+
+Fix $V=(X^\top X+I/4)^{-1}$ for this dataset. A Gaussian proposal with
+mean $\beta$ and covariance $1.8^2V$ has the same density at an increment
+and its negative. Cancelling these factors in the MH ratio gives
+$\log\alpha=\min(0,\ell(\beta^*)-\ell(\beta))$. For $R^\top R=V$,
+the increment $1.8R^\top e$ with $e\sim N_2(0,I)$ has exactly that
+covariance. The code below is the implementation of
+`BayesComp::probit_kernel()` used again in Section 9.
+
+```{r hw09-definition}
+probit_kernel <- function(X, y) {
+  stopifnot(is.matrix(X), is.numeric(X), nrow(X) > 0, ncol(X) > 0,
+            all(is.finite(X)), is.numeric(y), is.null(dim(y)),
+            length(y) == nrow(X), all(y %in% c(0, 1)))
+  p <- ncol(X)
+  s <- 2*y - 1
+  V <- solve(crossprod(X) + diag(.25, p))
+  R <- chol(V)
+  logpost <- function(beta) {
+    stopifnot(is.numeric(beta), length(beta) == p, all(is.finite(beta)))
+    sum(stats::pnorm(s * drop(X %*% beta), log.p = TRUE)) - sum(beta^2)/8
+  }
+  walk <- function(beta) {
+    current <- logpost(beta)
+    proposal <- as.numeric(beta) + 1.8 * drop(crossprod(R, stats::rnorm(p)))
+    log_alpha <- min(0, logpost(proposal) - current)
+    accepted <- log(stats::runif(1)) < log_alpha
+    list(beta = if (accepted) proposal else as.numeric(beta), accepted = accepted)
+  }
+  list(logpost = logpost, walk = walk, V = V, R = R)
+}
+```
+
+For the simulated bookings $x_i\sim\mathrm{Unif}(-2,2)$ and
+$y_i\mid x_i\sim\mathrm{Bernoulli}(\Phi(-0.3+x_i))$.
+We check the log density at zero and follow one complete walk.
+Retaining the old value after a rejection records the time spent
+at each state.
+
+```{r hw09-walk, fig.height=3.4, fig.cap="The random walk starts at zero. The horizontal line gives the generating slope. Short flat runs are rejected proposals."}
+set.seed(5001091)
+book_x <- runif(300, -2, 2)
+book_X <- cbind(1, x = book_x)
+book_y <- rbinom(300, 1, pnorm(-.3 + book_x))
+book_model <- probit_kernel(book_X, book_y)
+stopifnot(abs(book_model$logpost(c(0, 0)) + 300*log(2)) < 1e-10,
+          max(abs(crossprod(book_model$R) - book_model$V)) < 1e-12)
+book_draw <- matrix(NA_real_, 8000, 2)
+book_accept <- logical(8000)
+book_b <- c(0, 0)
+for (t in 1:8000) {
+  step_b <- book_model$walk(book_b)
+  book_b <- step_b$beta
+  book_draw[t, ] <- book_b
+  book_accept[t] <- step_b$accepted
+}
+book_keep <- 2001:8000
+data.frame(cancellations = sum(book_y), acceptance = mean(book_accept[book_keep]),
+           slope = mean(book_draw[book_keep, 2]))
+plot(book_draw[1:250, 2], type = "s", col = "#18647F", xlab = "Iteration",
+     ylab = "Slope", ylim = range(1, book_draw[1:250, 2]))
+abline(h = 1, lty = 2, col = "#AC482B")
+```
+
+The fitted slope is positive. Its units are those of the latent normal
+index. A probability difference depends on **both** coefficients and
+the two predictor values. The [augmented analysis in Section 9](../section-09/section-09.html#hw09-q1c)
+computes this difference on each draw and checks the result against
+an independent implementation using latent variables.
+
+## White Sands chronology and a shared seed offset
+
+The lecture compares two ordered horizons from the White Sands footprints study. The package provides the course's two seed and two pollen measurements (Springer et al., 2026, Table S4) plus the 19–27 ka portion of IntCal20 (Reimer et al., 2020). Compare three fits for the deeper horizon: seeds alone, paired dates with offset fixed at zero, and paired dates with an estimated shared nonnegative seed offset. Use an ordered midpoint grid to benchmark age sampling.
+
+```{r white-sands,fig.cap="Deeper-horizon age in the seed-only, paired zero-offset and paired free-offset models."}
+samples <- get_data("white-sands-samples.csv")
+calibration <- get_data("intcal20-19-27ka.csv")
+print(samples[,c("layer","material","age14c","sd14c")])
+age_grid <- function(step) {
+  g <- seq(19000+step/2,27000-step/2,by=step)
+  mu <- approx(calibration$cal_bp,calibration$c14_bp,xout=g)$y
+  variance <- approx(calibration$cal_bp,calibration$sd^2,xout=g)$y
+  one <- function(layer) {
+    obs <- samples[samples$layer==layer,]; s <- obs[obs$material=="seed",]
+    p <- obs[obs$material=="pollen",]; vs <- s$sd14c^2; vp <- p$sd14c^2
+    # Independent Gaussian difference and precision-weighted average at fixed age.
+    diff <- s$age14c-p$age14c; frac <- vp/(vp+vs)
+    resid <- frac*s$age14c+(1-frac)*p$age14c-mu
+    v <- vs*vp/(vs+vp)+variance
+    list(seed=dnorm(s$age14c,mu,sqrt(vs+variance),log=TRUE),
+         a=1/(vs+vp)+frac^2/v, b=diff/(vs+vp)+frac*resid/v,
+         c=dnorm(diff,0,sqrt(vs+vp),log=TRUE)+dnorm(resid,0,sqrt(v),log=TRUE))
+  }
+  sh <- one("shallow"); de <- one("deep")
+  a <- outer(sh$a,de$a,"+")+1/2000^2; b <- outer(sh$b,de$b,"+")
+  # Integrate the common half-normal offset (SD 2,000 radiocarbon years).
+  paired <- outer(sh$c,de$c,"+") + .5*b^2/a - .5*log(a) + pnorm(b/sqrt(a),log.p=TRUE)
+  marginal <- function(lp) {
+    lp[row(lp)>col(lp)] <- -Inf
+    diag(lp) <- diag(lp)-log(2)
+    w <- exp(lp-max(lp)); colSums(w)/sum(w)
+  }
+  log_joint <- paired; log_joint[row(log_joint)>col(log_joint)] <- -Inf
+  diag(log_joint) <- diag(log_joint)-log(2)
+  list(age=g, log_joint=log_joint, seed=marginal(outer(sh$seed,de$seed,"+")),
+       zero=marginal(outer(sh$c,de$c,"+")), paired=marginal(paired))
+}
+ages <- age_grid(10)
+age_medians <- function(z) sapply(z[c("seed","zero","paired")],function(w)
+  approx(cumsum(w)-w/2,z$age,xout=.5,ties="ordered")$y)
+print(rbind(step_10=age_medians(ages),step_20=age_medians(age_grid(20))))
+stopifnot(max(abs(age_medians(ages)[c("zero","paired")]-c(24480,23370)))<25)
+matplot(ages$age/1000,100*cbind(ages$seed,ages$zero,ages$paired),type="l",lwd=2,
+        col=c("grey50","#266380","#A64C28"),xlab="Deeper horizon (thousands of calendar years BP)",
+        ylab="Density per thousand years")
+legend("topleft",c("Seeds only","Paired, zero offset","Paired, common offset"),lty=1:3,
+       col=c("grey50","#266380","#A64C28"),bty="n")
+```
+
+### An ordered-coordinate MH check
+
+Run a symmetric random walk on the 10-year grid to check the paired-offset age calculation. Propose an integer displacement on one axis at a time. Invalid proposals keep the current cell, including proposals outside the calendar range.
+
+```{r white-sands-mh}
+set.seed(8403)
+current <- arrayInd(which.max(ages$log_joint),dim(ages$log_joint))[1,]
+deep_age <- numeric(22000); cells <- length(ages$age)
+for (i in seq_along(deep_age)) {
+  axis <- sample.int(2,1); next_cell <- current
+  next_cell[axis] <- next_cell[axis]+sample(-50:50,1)
+  if(all(next_cell>=1 & next_cell<=cells)) {
+    lp <- ages$log_joint[current[1],current[2]]
+    proposed <- ages$log_joint[next_cell[1],next_cell[2]]
+    if(log(runif(1))<mh_log_acceptance(lp,proposed)) current <- next_cell
+  }
+  deep_age[i] <- ages$age[current[2]]
+}
+retained <- deep_age[2001:22000]
+print(c(grid_mean=sum(ages$age*ages$paired),
+        batch_precision(retained,250)[c("mean","mcse")],mh_median=median(retained)))
+```
+
+Each off-diagonal grid cell retains the full ordered area. A cell on the diagonal contributes half its area. The paired likelihood shares calibration uncertainty within each horizon, while the half-normal offset shifts both seed dates together. Holding the paired data fixed, allowing the offset moves the deeper median from 24.48 to 23.37 thousand calendar years BP. The seed-only fit gives 24.87 thousand years BP.
+
+### Investigation — Paired dates {#investigate-85}
+
+1. In `age_grid` save the seed-only log weights from
+   `outer(sh$seed, de$seed, "+")`. Apply the same ordering and
+   diagonal correction as for `log_joint`. Run the coordinate walk
+   under this law. Compare the deeper age mean with midpoint
+   quadrature, checking 10- and 20-year grids.
+2. In 40% of the proposals shift both grid coordinates by the same
+   integer drawn uniformly from $-50$ to 50. Retain the same
+   rejection rule outside the grid. Compare the batch errors for
+   deeper age and the indicator of a gap above 600 years at equal
+   proposal counts. Why must single-coordinate proposals remain?
+3. Form the seed-minus-pollen differences and the two contrasts from
+   the lecture exercise, using the reported laboratory SDs. What
+   evidence concerns a shared offset, and what evidence concerns
+   unequal offsets? Compare the three fitted age distributions above.
+   Which changes can be explained by adding pollen measurements,
+   which by changing the offset model and which by changing only the
+   proposal?
+
+---
+
+[Worked example index](../practice.html)
+
+R `r getRversion()` · BayesComp `r packageVersion("BayesComp")`

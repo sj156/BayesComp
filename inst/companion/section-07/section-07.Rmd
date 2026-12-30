@@ -1,0 +1,754 @@
+---
+title: "Section 7 — Gibbs Sampling Investigations"
+subtitle: "STA5001 R Computational Companion"
+author: "STA5001 Bayesian & Computational Statistics"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: show
+    code_download: true
+    self_contained: true
+    math_method: mathml
+---
+
+These investigations extend the worked examples in the STA5001 lecture notes.
+Use the section numbers to find the Gibbs updates and model derivations.
+The code chunks supply data for the investigations.
+
+# 7.1 Local image updates at fixed temperature
+
+The image-restoration slides illustrate how a local conditional avoids summing over all complete images. First test the update on two pixels with states 0 or 1, energy $-2x_1x_2$ and temperature one. Draw the first pixel given its neighbor, then use the new first pixel to draw the second.
+
+```{r two-pixel-restoration, fig.cap="Gibbs frequencies against the normalized exact probabilities for the two-pixel system."}
+set.seed(701)
+state_grid <- expand.grid(x1=0:1,x2=0:1)
+truth <- with(state_grid,exp(2*x1*x2)); truth <- truth/sum(truth)
+pixel <- c(0,0); label <- integer(12000)
+for (i in seq_along(label)) {
+  pixel[1] <- rbinom(1,1,plogis(2*pixel[2]))
+  pixel[2] <- rbinom(1,1,plogis(2*pixel[1]))
+  label[i] <- 1+pixel[1]+2*pixel[2]
+}
+freq <- tabulate(label[-(1:200)],4)/11800
+barplot(rbind(truth,freq),beside=TRUE,names.arg=c("00","10","01","11"),
+        col=c("#266380","#D69A63"),legend.text=c("Exact","Gibbs"),
+        xlab="Pixel pair",ylab="Probability",args.legend=list(x="topleft",bty="n"))
+stopifnot(max(abs(freq-truth)) < .025)
+```
+
+The 11 configuration receives $e^2$ times the mass of 00. Each site update uses only the two weights for that pixel. In the full image model the observed intensity adds a local data term to these weights.
+
+## Investigation — Two pixels {#investigate-71}
+
+Use `state_grid` to normalize the four weights under energies
+$-2x_1x_2$ and $-2x_1x_2+x_2$ at temperatures 1 and $1/2$. In each
+case run the two updates above for 12,000 sweeps, discarding the first
+200 and keeping the temperature fixed throughout. Compare exact and
+simulated joint frequencies and both marginal probabilities. Which
+line of the update changes when the new energy term is introduced?
+
+# 7.2 Constructing a Gibbs sampler
+
+## How measurement precision changes the School A fit
+
+The observed School A effect estimate is 28 SAT-Verbal points with standard
+error 15. Compare it with a hypothetical repeat study whose estimate is 28
+with standard error 7.5. Fit each estimate separately using the model in
+Section 7.2.2. The observation model is $y_A\mid\theta_A\sim N(\theta_A,s_A^2)$,
+and the prior is $\theta_A\mid\eta\sim N(\eta,\tau^2)$ with $\tau=10$ and
+$\eta\sim N(0,400)$. Separate the effect of greater measurement precision
+from variation between finite Gibbs runs.
+
+1. Derive the two full conditionals for the repeat study. Compare the
+   weight on the common center in the update of $\theta_A$.
+2. For each study, find the joint posterior precision $Q$ and linear
+   coefficient $\mathbf b$ for $(\theta_A,\eta)$, so the posterior mean
+   is $Q^{-1}\mathbf b$. Use the joint Normal posterior to calculate
+   $\Pr(\theta_A-\eta>5\mid y_A)$.
+3. For each model run the same systematic scan, updating $\theta_A$ and
+   then $\eta$, from $(-10,20)$ and $(40,-10)$ with independent seeds.
+   Estimate the probability from 4,000 retained sweeps per run after 500
+   initial sweeps. Use the exact probabilities and a plot of the joint
+   draws to explain which differences come from measurement precision
+   and which come from simulation.
+
+## Pairing effects within Gibbs sweeps
+
+Fit the full Eight Schools model in Section 7.2.3. Use the observed estimates
+and standard errors below, the center prior $\eta\sim N(0,400)$, and the
+variance prior $\tau^2\sim\operatorname{IG}(3,200)$ in shape–scale form.
+Use the three-block scan $(\boldsymbol\theta,\eta,\tau^2)$. Start at
+$(\eta,\tau)=(-15,2),(0,6),(10,15),(30,30)$, set the four seeds to 7301–7304,
+and retain 40,000 sweeps per chain after discarding 2,000.
+
+```{r eight-schools}
+data("eight_schools", package = "BayesComp")
+knitr::kable(eight_schools, col.names = c("School", "Estimated effect", "SE"))
+```
+
+1. Estimate $\Pr(\theta_G>\theta_A\mid\mathbf y)$ and the posterior
+   variance of $\theta_G-\theta_A$ from the paired draws.
+2. Shuffle the G draws within each chain and repeat both calculations.
+3. Use the covariance term in the variance of the contrast and the joint-school plot below to explain the effect of shuffling.
+
+### Worked simulation of the paired school comparison
+
+The variance update uses shape $3+8/2$ and scale $200+\sum_j(\theta_j-\eta)^2/2$. Track each effect contrast in the same completed sweep. Preserve chain boundaries when estimating Monte Carlo error.
+
+```{r paired-school-fit, fig.cap="Paired effects for schools A and G. Draws above the diagonal favor G."}
+school_scan <- function(start, seed, keep=40000, warm=2000) {
+  set.seed(seed); eta <- start[1]; tau2 <- start[2]^2
+  y <- eight_schools[[2]]; se <- eight_schools[[3]]
+  out <- matrix(NA_real_,keep,2,dimnames=list(NULL,c("A","G")))
+  for (i in seq_len(keep+warm)) {
+    v <- 1/(1/se^2+1/tau2)
+    theta <- rnorm(8,v*(y/se^2+eta/tau2),sqrt(v))
+    v_eta <- 1/(1/400+8/tau2)
+    eta <- rnorm(1,v_eta*sum(theta)/tau2,sqrt(v_eta))
+    tau2 <- 1/rgamma(1,7,rate=200+sum((theta-eta)^2)/2)
+    if (i>warm) out[i-warm,] <- theta[c(1,7)]
+  }
+  out
+}
+starts <- list(c(-15,2),c(0,6),c(10,15),c(30,30))
+school_runs <- Map(school_scan,starts,7301:7304)
+school_result <- function(run) {
+  paired <- run[,2]-run[,1]
+  shuffled <- sample(run[,2])-run[,1]
+  c(paired=mean(paired>0),shuffled=mean(shuffled>0),
+    paired_var=var(paired),shuffled_var=var(shuffled),
+    mcse=unname(BayesComp::batch_precision(as.numeric(paired>0),200)["mcse"]))
+}
+print(t(vapply(school_runs, school_result, numeric(5))))
+pts <- school_runs[[1]][seq(1,40000,by=20),]
+plot(pts,pch=16,cex=.45,col=adjustcolor("#266380",.35),
+     xlab="School A effect",ylab="School G effect",asp=1)
+abline(0,1,lty=2)
+```
+
+Shuffling preserves each marginal histogram and removes their covariance. Compare the two contrast variances across all four starts.
+
+## Investigation — Two effects in one sweep {#investigate-72}
+
+Use the paired draws above to estimate the covariance of the two effects. Before rearranging either column, predict the change in variance for their sum and for their difference. Check both predictions across chains. Would increasing the number of sweeps repair a comparison made from independently shuffled columns? Apply the same reasoning to the two rates in the next example.
+
+## When did the coal-disaster rate change? {#gibbs-change-point}
+
+Use annual counts of British coal-mining disasters with at least ten
+fatalities to estimate when the rate changed and how large the decline was.
+Before fitting the model, use the plot to identify a plausible span of years
+for the shift.
+
+<details>
+<summary>Copy the annual counts into R</summary>
+
+```{r coal-disaster-counts, echo=TRUE, code_folding="none"}
+coal_disasters <- c(
+  4, 5, 4, 1, 0, 4, 3, 4, 0, 6, 3, 3, 4, 0,  # 1851–1864
+  2, 6, 3, 3, 5, 4, 5, 3, 1, 4, 4, 1, 5, 5,  # 1865–1878
+  3, 4, 2, 5, 2, 2, 3, 4, 2, 1, 3, 2, 2, 1,  # 1879–1892
+  1, 1, 1, 3, 0, 0, 1, 0, 1, 1, 0, 0, 3, 1,  # 1893–1906
+  0, 3, 2, 2, 0, 1, 1, 1, 0, 1, 0, 1, 0, 0,  # 1907–1920
+  0, 2, 1, 0, 0, 0, 1, 1, 0, 2, 3, 3, 1, 1,  # 1921–1934
+  2, 1, 1, 1, 1, 2, 4, 2, 0, 0, 0, 1, 4, 0,  # 1935–1948
+  0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1  # 1949–1962
+)
+coal_year <- 1851:1962
+stopifnot(length(coal_disasters) == length(coal_year))
+```
+
+</details>
+
+```{r coal-disaster-plot, echo=FALSE, fig.width=7, fig.height=2.8, fig.cap="Annual British coal-mining disaster counts, 1851–1962."}
+plot(coal_year, coal_disasters, type = "h", lwd = 2, col = "#285A79",
+     xlab = "Year", ylab = "Disasters", ylim = c(0, 6), bty = "l")
+```
+
+The series is based on R. G. Jarrett (1979), “A note on the intervals
+between coal-mining disasters,” *Biometrika* 66(1), 191–193.
+
+Let $y_i$ be the count in year $1850+i$, with $n=112$. Let $M$ be the
+final index at the early rate, so $1850+M$ is the last year at that
+rate. Given $M$, $\lambda_1$, and $\lambda_2$, the counts are independent
+Poisson with rate $\lambda_1$ through index $M$ and $\lambda_2$ thereafter.
+Use a uniform prior on $M\in\{1,\ldots,n-1\}$ and independent
+$\operatorname{Gamma}(0.001,0.001)$ priors on the rates, using shape and
+rate. In the derivations, write the hyperparameters as $(a_j,b_j)$
+for $j=1,2$ and put $S_k=\sum_{i=1}^k y_i$.
+
+1. **Construct and run the sampler.** Derive the two Gamma conditionals
+   and the categorical conditional for $M$. Explain why the rates can be
+   updated together given $M$. Update $(\lambda_1,\lambda_2)$ first and
+   then $M$, starting at $M=56$ with seed 7311. Use log weights for the
+   categorical update. Discard 2,000 initial sweeps and retain 10,000.
+   On a scatterplot of the rate pairs, mark the first ten completed sweeps
+   in order and show where the retained pairs lie.
+
+2. **Check the date of the shift.** Integrate out the rates to show that
+
+   $$
+   \Pr(M=k\mid\mathbf y)\propto
+   \frac{\Gamma(a_1+S_k)}{(b_1+k)^{a_1+S_k}}
+   \frac{\Gamma(a_2+S_n-S_k)}{(b_2+n-k)^{a_2+S_n-S_k}}.
+   $$
+
+   Normalize over the candidate years. Compare the exact probabilities and the
+   Gibbs frequencies on common axes. Report the median and 95% equal-tail
+   posterior interval for the last year at the early rate. Explain how drawing
+   $M$ from these probabilities and then drawing the rates gives independent
+   complete posterior draws.
+
+3. **Check the size of the decline.** Estimate
+   $\Pr(\lambda_2<\lambda_1/3\mid\mathbf y)$ from the complete Gibbs states.
+   For an independent check, write $(A_{jk},B_{jk})$ for the shape and rate
+   of $\lambda_j$ given $M=k$. Scale both Gamma variables to unit rate and
+   use the resulting Beta ratio to show that, for $c>0$,
+
+   $$
+   \Pr(\lambda_2<c\lambda_1\mid M=k,\mathbf y)
+   = F_{\operatorname{Beta}(A_{2k},A_{1k})}
+     \!\left(\frac{c B_{2k}}{B_{1k}+c B_{2k}}\right).
+   $$
+
+   Average this probability over the exact distribution of $M$ with $c=1/3$.
+   Compare with the fraction of complete Gibbs sweeps satisfying the event
+   and explain why that estimate uses paired rates.
+
+# 7.3 Invariance and convergence of Gibbs sweeps
+
+## Reusing the latest coordinate on a Gaussian ridge
+
+For a bivariate standard Gaussian with correlation $\rho$, each conditional variance is $1-\rho^2$. One sequential sweep sends the old second-coordinate mean to $\rho^2$ times its old value. Check the resulting lag correlation at two ridge widths.
+
+```{r gibbs-ridge,fig.cap="Lag correlations for the second coordinate of a sequential Gaussian Gibbs sampler."}
+ridge_run <- function(r) {
+  x <- 0; z <- numeric(10000)
+  for (i in 2:length(z)) {
+    x <- rnorm(1,r*z[i-1],sqrt(1-r^2))
+    z[i] <- rnorm(1,r*x,sqrt(1-r^2))
+  }
+  drop(acf(z[-(1:200)],lag.max=15,plot=FALSE)$acf)
+}
+set.seed(7310)
+rr <- c(.5,.95)
+matplot(0:15,sapply(rr,ridge_run),type="b",pch=c(16,1),lty=1:2,
+        col=c("#266380","#A64C28"),xlab="Lag (complete sweeps)",ylab="Autocorrelation")
+for(j in 1:2) lines(0:15,rr[j]^(2*(0:15)),col="grey45",lty=3)
+legend("topright",c("Correlation 0.50","Correlation 0.95","Exact correlation decay"),
+       col=c("#266380","#A64C28","grey45"),lty=1:3,bty="n")
+```
+
+## Investigation — Correct marginals and an incorrect joint posterior {#investigate-73}
+
+<span id="correct-marginals-and-an-incorrect-joint-posterior"></span>Return to the exact School A posterior in Section 7.2.2 with $\tau=10$ and
+$s_A=15$. Subtract each marginal posterior mean and divide by its posterior
+standard deviation to obtain $(U,V)$ from $(\theta_A,\eta)$. Use $Q^{-1}$ to
+obtain their posterior correlation $\rho$. The correct scan draws
+$U^+=\rho V+\sqrt{1-\rho^2}\,\epsilon_1$ followed by
+$V^+=\rho U^++\sqrt{1-\rho^2}\,\epsilon_2$, with fresh independent standard
+Normal noises. The simultaneous update uses the old $U$ in the second
+equation.
+
+1. Extend the one-pass calculation in Section 7.3 to an old covariance
+   $c$. Find its limiting value under successive simultaneous updates.
+   Starting from a fixed pair, explain why the limiting distribution
+   is Gaussian.
+2. Compute the target probability $\Pr(U-V>1)$ and the probability under
+   the limiting joint distribution of the simultaneous update. Use the
+   variance of $U-V$ to explain why this event distinguishes the two
+   distributions.
+3. Run both schemes for 5,000 passes from $(0,0)$ with separate fixed
+   seeds. After discarding the first 100 pairs, report the two marginal
+   standard deviations, the correlation, and the estimated contrast
+   probability. Use the calculations above to explain which checks would
+   detect the error.
+
+Compare the mechanism here with a correct scan that rarely crosses
+between the two corners in the following example. Which discrepancy
+can be resolved by increasing the run length?
+
+## Diagnosing an unexplored part of the support
+
+Can Gibbs summaries agree with the target when the chain has missed part of
+its support? Use the four-state family in lecture Section 7.3.5. In the
+state order $(0,0),(0,1),(1,0),(1,1)$, the target masses are
+$((1-\varepsilon)/2,\varepsilon/2,\varepsilon/2,(1-\varepsilon)/2)$.
+Compare $\varepsilon=0.02$ and $\varepsilon=0$. Begin with a sweep that
+updates $X$ given $Y$ and then $Y$ given the new $X$.
+
+1. **Track two summaries exactly.** For each target and each start, $(0,0)$
+   and $(1,1)$, compute $\Pr(X_s=Y_s)$ and $\Pr(Y_s=1)$ after $s=1$ and
+   $s=10$ sweeps. Use the mixture of the two transition rows and the
+   recurrence for $p_s=\Pr(Y_s=1)$ from Section 7.3.5. Which summary
+   reveals dependence on the start?
+2. **Check the transition behavior.** With a fixed seed, run 2,000
+   independent ten-sweep chains for each combination of target, scan
+   order ($X$ then $Y$, or $Y$ then $X$), and start. For
+   $\varepsilon=0.02$, compare the fraction ending at the opposite
+   diagonal corner with the corresponding entry of the ten-sweep
+   transition matrix. For $\varepsilon=0$, pool the final states from
+   equally many chains started at each corner. Explain how the pooled
+   summaries can agree with the target even when no chain crosses.
+3. **Change the block.** Replace the two coordinate updates by a single
+   exact draw of $(X,Y)$ from the target. Give the distribution after one
+   sweep from each start. Use the support to explain why drawing one
+   joint block changes what the chain can reach.
+
+# 7.4 Gibbs sampling for multivariate and hierarchical models
+
+## Paired sepal measurements
+
+Use all 50 setosa flowers. Under the notes' normal–inverse-Wishart prior, the contrast of population means $D=\mu_{\mathrm{length}}-\mu_{\mathrm{width}}$ has an exact Student distribution. Compare this reference with a Gibbs run that alternates the conditional Gaussian mean and the inverse-Wishart covariance.
+
+```{r flowers-fit,fig.cap="The marginal posterior of the paired sepal contrast, from Gibbs draws and the exact Student density."}
+Y <- as.matrix(subset(iris,Species=="setosa",select=c(Sepal.Length,Sepal.Width)))
+n <- nrow(Y); m0 <- c(5,3.5); k0 <- .2; S0 <- diag(.25,2); nu0 <- 4
+k <- n+k0; m <- (n*colMeans(Y)+k0*m0)/k
+S <- S0+crossprod(scale(Y,scale=FALSE))+n*k0/k*tcrossprod(colMeans(Y)-m0)
+v <- c(1,-1); df <- nu0+n-1
+a <- sum(v*m); sc <- sqrt(drop(crossprod(v,S%*%v))/(k*df))
+print(c(mean=a, lower=a+sc*qt(.025,df), upper=a+sc*qt(.975,df)))
+set.seed(741); covariance <- diag(2); diff_draw <- numeric(6000)
+for (i in seq_along(diff_draw)) {
+  mu <- m + drop(t(chol(covariance/k))%*%rnorm(2))
+  conditional_S <- S+k*tcrossprod(mu-m)
+  covariance <- solve(rWishart(1,nu0+n+1,solve(conditional_S))[,,1])
+  diff_draw[i] <- sum(v*mu)
+}
+hist(diff_draw[-(1:100)],freq=FALSE,breaks=35,col="grey85",border="white",
+     xlab="Population mean length minus width (cm)",main="")
+curve(dt((x-a)/sc,df)/sc,add=TRUE,col="#266380",lwd=2)
+```
+
+## Farley pump failures per thousand operating hours
+
+Table 3 of Gelfand and Smith (1990) gives these ten exposure-adjusted counts. With the slides' hierarchical Gamma priors, a shared rate parameter links the ten pumps. Estimate $P(\lambda_7>\lambda_6\mid y)$ from paired Gibbs states, then integrate out the latent rates for an independent check.
+
+```{r pump-rates,fig.cap="Failure rates from paired posterior draws for pumps 6 and 7. The diagonal marks equal rates."}
+y_pump <- c(5,1,5,14,3,19,1,1,4,22)
+exposure <- c(94.320,15.720,62.880,125.760,5.240,31.440,1.048,1.048,2.096,10.480)
+set.seed(742); beta <- 1; pair <- matrix(NA_real_,17000,2)
+for(i in seq_len(nrow(pair))) {
+  lambda <- rgamma(10,1+y_pump,rate=beta+exposure)
+  beta <- rgamma(1,13,rate=2+sum(lambda))
+  pair[i,] <- lambda[6:7]
+}
+pair <- pair[-(1:1000),]
+fit_p <- BayesComp::batch_precision(as.numeric(pair[,2]>pair[,1]),100)
+bg <- seq(.001,15,by=.002)
+logmass <- 12*log(bg)-2*bg
+for(j in 1:10) logmass <- logmass-(1+y_pump[j])*log(bg+exposure[j])
+w <- exp(logmass-max(logmass)); w <- w/sum(w)
+r6 <- bg+exposure[6]; r7 <- bg+exposure[7]
+ref <- sum(w*pbeta(r7/(r6+r7),1+y_pump[7],1+y_pump[6],lower.tail=FALSE))
+print(c(fit_p[c("mean","mcse")],quadrature=ref))
+stopifnot(abs(ref-.542)<.002)
+plot(pair[seq(1,16000,by=8),],pch=16,cex=.5,col=adjustcolor("#266380",.35),
+     xlab="Pump 6 rate",ylab="Pump 7 rate")
+abline(0,1,lty=2)
+```
+
+One failure over 1,048 hours gives a much less precise rate than 19 over 31,440 hours. The probability near one half reflects the remaining uncertainty.
+
+## Levels of replication and joint updating
+
+Return to the Project STAR case study in Section 7.4.3. Let $Y_{ijk}$
+be the kindergarten mathematics score transformed to $(\text{score}-500)/50$
+for pupil $i$ in classroom $j$ of school $k$. Let $T_{jk}=1$ for a small
+class and $T_{jk}=0$ for a regular class without an aide. Assume conditional
+independence within each layer of
+$$
+\begin{aligned}
+ Y_{ijk}\mid \theta_{jk},\sigma^2 &\sim N(\theta_{jk},\sigma^2),\\
+ \theta_{jk}\mid\mu_k,\beta,\tau_c^2 &\sim N(\mu_k+\beta T_{jk},\tau_c^2),\\
+ \mu_k\mid\eta,\tau_s^2 &\sim N(\eta,\tau_s^2).
+\end{aligned}
+$$
+The five independent priors are $N(0,1)$ for each of $\eta,\beta$ and
+$\operatorname{InvGamma}(3,b)$ for the three variances, with
+$b=2,0.18,0.5$ for $\sigma^2,\tau_c^2,\tau_s^2$, respectively. The second
+inverse-Gamma parameter $b$ is the rate of the reciprocal variable.
+
+The starter data give unrounded summaries for the 28 classrooms in
+Section 7.4.3. They use kindergarten mathematics scores from the
+[archived Project STAR student file](https://dataverse.harvard.edu/api/access/datafile/666716)
+and follow the selection rule given there. The data describe 474 pupils
+in eight schools. For each class they give its type, number of observed
+scores, mean transformed score, and within-class sum of squared deviations.
+Use these summaries for all three sampler designs.
+
+```{r project-star-class-data}
+star <- read.csv(text = '
+school,class,small,n,mean,within_ss
+A,1,0,20,-0.366,10.12008
+A,2,1,13,-0.235384615384615,9.51852307692308
+A,3,1,17,-0.295294117647059,14.9380235294118
+B,1,1,16,0.0225,6.8991
+B,2,0,19,0.288421052631579,9.03945263157895
+B,3,1,16,0.71875,8.894775
+B,4,0,21,0.289523809523809,14.8604952380952
+C,1,1,13,-0.509230769230769,5.70769230769231
+C,2,0,24,-0.525833333333333,11.8731833333333
+C,3,1,17,-0.394117647058824,7.91101176470588
+D,1,0,22,-0.0227272727272728,15.6482363636364
+D,2,1,13,1.00307692307692,15.1950769230769
+D,3,0,20,-0.0809999999999999,20.04598
+D,4,1,11,0.405454545454545,7.99127272727273
+E,1,0,19,0.0210526315789473,9.79717894736842
+E,2,1,12,-0.345,10.2673
+E,3,1,12,-0.145,3.3337
+F,1,1,13,-0.941538461538461,4.18036923076923
+F,2,0,21,-0.840952380952381,12.124380952381
+F,3,1,14,-0.207142857142857,9.99408571428572
+G,1,0,21,0.02,14.3744
+G,2,1,13,-0.436923076923077,7.05507692307692
+G,3,1,15,-0.522666666666667,14.9526933333333
+H,1,1,17,0.663529411764706,16.9849882352941
+H,2,0,23,-0.400869565217391,17.4099826086957
+H,3,0,20,-0.288,8.59872
+H,4,1,15,-0.196,7.66416
+H,5,1,17,0.169411764705882,11.3656941176471
+')
+```
+
+### Worked fit for the eight observed schools
+
+Update the scalar or conditionally independent blocks in the lecture order. Within each draw, integrate new-class and pupil variation analytically. Predict at each observed school and average their eight probabilities with equal weights.
+
+```{r star-gibbs-fit,fig.cap="Posterior predictive contrast for a score above 525 in a new class at an observed school."}
+star_fit <- function(dat,keep=16000,warm=1500,save_global=FALSE) {
+  school <- as.integer(factor(dat$school)); small <- dat$small; J <- nrow(dat); K <- max(school)
+  nj <- dat$n; group_size <- tabulate(school,K)
+  mu <- numeric(K); eta <- beta <- 0; s2 <- 1; vc <- .18; vs <- .5
+  out <- numeric(keep)
+  if (save_global) global <- matrix(NA_real_, keep, 5,
+    dimnames=list(NULL,c("eta","beta","s2","vc","vs")))
+  for(i in seq_len(keep+warm)) {
+    v <- 1/(nj/s2+1/vc)
+    theta <- rnorm(J,v*(nj*dat$mean/s2+(mu[school]+small*beta)/vc),sqrt(v))
+    v <- 1/(group_size/vc+1/vs)
+    group_sum <- as.vector(rowsum(theta-small*beta,school))
+    mu <- rnorm(K,v*(group_sum/vc+eta/vs),sqrt(v))
+    v <- 1/(1+K/vs); eta <- rnorm(1,v*sum(mu)/vs,sqrt(v))
+    v <- 1/(1+sum(small^2)/vc); beta <- rnorm(1,v*sum(small*(theta-mu[school]))/vc,sqrt(v))
+    s2 <- 1/rgamma(1,3+sum(nj)/2,rate=2+sum(dat$within_ss+nj*(dat$mean-theta)^2)/2)
+    vc <- 1/rgamma(1,3+J/2,rate=.18+sum((theta-mu[school]-small*beta)^2)/2)
+    vs <- 1/rgamma(1,3+K/2,rate=.5+sum((mu-eta)^2)/2)
+    if(i>warm) {
+      if (save_global) global[i-warm,] <- c(eta,beta,s2,vc,vs)
+      scale <- sqrt(s2+vc)
+      out[i-warm] <- mean(pnorm((mu+beta-.5)/scale)-pnorm((mu-.5)/scale))
+    }
+  }
+  if (save_global) return(global)
+  out
+}
+set.seed(743); contrast <- star_fit(star)
+print(100 * c(BayesComp::batch_precision(contrast,200)[c("mean","mcse")],
+              quantile(contrast,c(.025,.975))))
+hist(100*contrast,breaks=35,col="grey85",border="white",
+     xlab="Small minus regular (percentage points)",main="")
+abline(v=c(0,100*mean(contrast)),lty=1:2,col=c("#555555","#A64C28"))
+```
+
+The lecture's longer fit gives a mean of 5.8 percentage points and a central 95% interval from −2.3 to 13.7. The mean averages over these eight schools. An entirely new school requires integration over its school effect as well.
+
+### Investigation — Paired predictions {#investigate-74}
+
+Use the same class type for both new pupils. Work on the transformed
+score scale. The optional output below keeps the global quantities
+together at each completed sweep.
+
+```{r star-prediction-start}
+set.seed(744)
+star_global <- star_fit(star, keep=8000, warm=1500, save_global=TRUE)
+stopifnot(all(star_global[,c("s2","vc","vs")] > 0))
+```
+
+1. At each draw generate two scores in the same new classroom, in
+   different classrooms at the same new school and at different new
+   schools. Draw independent pupil errors in every case. Which school
+   and class effects must be shared?
+2. Compare the empirical covariance and variance of the score
+   difference with the values from total covariance and total
+   variance in Section 7.4. Repeat after independently permuting the
+   second pupil's scores across sweeps. Can two correct marginal
+   histograms reveal the error?
+
+### Further investigations
+
+1. **Predict at two levels.** For a class of fixed type $t$, derive the
+   conditional predictive distributions of a pupil score in a new
+   classroom at an observed school and of a pupil score in a new classroom
+   at a new school. Apply total variance to include posterior uncertainty
+   in $\mu_k+\beta t$ or $\eta+\beta t$, respectively. Work on the
+   transformed score scale.
+2. **Identify the joint precision.** At fixed variances, derive the joint
+   Normal precision matrix for the classroom means, school means,
+   population center, and class-size coefficient. Identify the
+   off-diagonal entries involving $\beta$ and which classrooms contribute
+   to them.
+3. **Examine the non-centered school effects.** Write
+   $\mu_k=\eta+\tau_s Z_k$, with independent $Z_k\sim N(0,1)$ a priori.
+   At fixed $(\eta,\beta,\tau_s,\tau_c)$ and classroom means, derive the
+   conditional mean and variance of $Z_k$. Compare the variance when
+   $\tau_c^2/J_k$ is large or small relative to $\tau_s^2$, where $J_k$
+   counts classrooms in school $k$.
+4. **Optional comparison after Section 8.4.** Implement the separate
+   centered updates, the joint centered update and the version with
+   non-centered school effects in Section 7.4.3. Estimate the mean
+   school variance share $\tau_s^2/(\sigma^2+\tau_c^2+\tau_s^2)$.
+   For the four chains set $(\eta,\beta)=(-1,-.5),(0,0),(1,.5),(0,1)$
+   and multiply $(1,.18,.5)$ by $.25,1,2,4$, respectively, for
+   $(\sigma^2,\tau_c^2,\tau_s^2)$. Initialize school means at the
+   observed school averages, class means at the observed class
+   averages and $Z_k=(\mu_k-\eta)/\tau_s$. Use independent seeds.
+   Discard 1,500 sweeps per chain, checking that traces from the
+   starts agree before timing. Extend warm-up if necessary. Give
+   each design the same elapsed sampling time, keep MCSE batches within
+   chains and report time, draw count, estimate and MCSE.
+5. **Change the school-variance prior.** Change only the prior on
+   $\tau_s^2$ to $\operatorname{InvGamma}(3,1)$. Use one of the samplers
+   to compare the posterior means of $\beta$ and the school variance
+   share under the two priors. Use independent runs and assess the
+   estimated differences relative to their MCSEs.
+
+# Worked example — Two regression lines for morning bike demand {#practice-07}
+
+## A Gibbs sweep for a regression mixture {#hw08-q1}
+
+*Fall 2026 · HW 8, Q1*
+
+The pump and school models have known groups. Here we observe temperature
+and rentals, but the group for each morning is unknown. Let $X$ have
+rows $\mathbf x_i^\top=(1,x_i)$ and let $\omega_1=\omega$,
+$\omega_2=1-\omega$. Conditional on the parameters, labels are independent
+with these probabilities. Conditional on labels, responses are independent
+with density $f_{ik}=N(y_i;\mathbf x_i^\top\beta_k,\sigma_k^2)$ for label
+$k$. The five priors are independent,
+$$
+\omega\sim\mathrm{Beta}(1,1),\quad \beta_k\sim N_2(0,4I_2),\quad
+\sigma_k^2\sim\mathrm{InvGam}(2,0.5),\quad k=1,2.
+$$
+The joint density is
+$$
+p(\omega)\prod_{k=1}^2p(\beta_k)p(\sigma_k^2)
+\prod_{i=1}^n \omega_{z_i}f_{i,z_i}.
+$$
+Summing over one label gives $\omega f_{i1}+(1-\omega)f_{i2}$. Keeping
+the labels instead gives four simple conditional updates.
+
+1. **Labels.** For observation $i$, the only factor involving $z_i=k$
+   is $\omega_k f_{ik}$. Dividing by their sum over $k$ normalizes the
+   two probabilities. In the code `plogis(a-b)` turns the difference of
+   log weights into the first probability. The normal SD factors matter.
+2. **Mixing weight.** With $n_k$ current labels in group $k$, the kernel
+   $\omega^{n_1}(1-\omega)^{n_2}$ gives $\mathrm{Beta}(1+n_1,1+n_2)$.
+3. **Coefficients.** For design $X_k$ and outcomes $y_k$ in group $k$,
+   the log kernel is $-\beta_k^\top P_k\beta_k/2+\beta_k^\top h_k$ with
+   $P_k=I_2/4+X_k^\top X_k/\sigma_k^2$ and $h_k=X_k^\top y_k/\sigma_k^2$.
+   Completing the square gives $N_2(P_k^{-1}h_k,P_k^{-1})$. For
+   $P_k=R^\top R$, solving $R u=e$ with standard normal $e$ gives
+   the right covariance for the noise.
+4. **Variances.** At the new coefficients set $S_k=\|y_k-X_k\beta_k\|^2$.
+   For $v=\sigma_k^2$ the kernel is $v^{-3-n_k/2}\exp[-(0.5+S_k/2)/v]$.
+   This is inverse-gamma with shape $2+n_k/2$ and scale $0.5+S_k/2$.
+   Its reciprocal has a Gamma law with that shape and **rate**.
+   When a component is empty, its cross-products and residual sum vanish,
+   so both updates reduce to their priors.
+
+```{r hw08-sampler}
+mix_chain <- function(X, y, random_start, steps = 8000L, burn = 3000L) {
+  n <- length(y)
+  z <- if (random_start) sample.int(2, n, TRUE) else 1L + (y > median(y))
+  w <- .5
+  v <- c(1, 1)
+  block <- function(k) {
+    i <- z == k
+    A <- X[i, , drop = FALSE]
+    P <- diag(.25, 2) + crossprod(A)/v[k]
+    h <- crossprod(A, y[i])/v[k]
+    list(m = drop(solve(P, h)), R = chol(P))
+  }
+  B <- sapply(1:2, function(k) block(k)$m)
+  draws <- matrix(NA_real_, steps-burn, 7,
+    dimnames = list(NULL, c("w", "a1", "b1", "a2", "b2", "var1", "var2")))
+  for (t in seq_len(steps)) {
+    mu <- X %*% B
+    a <- log(w) + dnorm(y, mu[, 1], sqrt(v[1]), log = TRUE)
+    b <- log1p(-w) + dnorm(y, mu[, 2], sqrt(v[2]), log = TRUE)
+    z <- 1L + (runif(n) > plogis(a-b))
+    nk <- tabulate(z, 2)
+    w <- rbeta(1, 1 + nk[1], 1 + nk[2])
+    for (k in 1:2) {
+      g <- block(k)
+      B[, k] <- g$m + backsolve(g$R, rnorm(2))
+    }
+    mu <- X %*% B
+    for (k in 1:2) {
+      i <- z == k
+      rss <- sum((y[i] - mu[i, k])^2)
+      v[k] <- 1/rgamma(1, 2 + nk[k]/2, rate = .5 + rss/2)
+    }
+    if (t > burn) draws[t-burn, ] <- c(w, B, v)
+  }
+  draws
+}
+```
+
+The first chain starts at a median split, the second with random fair
+labels. Both set $v_k=1$, $\omega=1/2$ and start at the conditional
+coefficient means. Each matrix column of `B` contains an intercept and
+slope. We keep the last 5,000 of 8,000 complete sweeps per chain.
+
+## Recovering two known lines {#hw08-q2}
+
+*Fall 2026 · HW 8, Q2*
+
+The labels can exchange names without changing the likelihood or prior.
+We relabel **copies after sampling**, putting the lower intercept first.
+The mixing probability and variance must travel with their line.
+This ordering describes the lines at $x=0$ even when they cross elsewhere.
+
+```{r hw08-screen}
+mix_order <- function(d) {
+  swap <- d[, "a1"] > d[, "a2"]
+  d[swap, ] <- d[swap, c(1, 4, 5, 2, 3, 7, 6), drop = FALSE]
+  d[swap, 1] <- 1 - d[swap, 1]
+  d
+}
+mix_fit <- function(X, y) {
+  raw <- lapply(c(FALSE, TRUE), function(init) mix_chain(X, y, init))
+  chains <- lapply(raw, mix_order)
+  checks <- t(sapply(colnames(chains[[1]]), function(nm) {
+    A <- cbind(chains[[1]][, nm], chains[[2]][, nm])
+    c(chain1 = mean(A[, 1]), chain2 = mean(A[, 2]),
+      Rhat = posterior::rhat(A), bulk = posterior::ess_bulk(A))
+  }))
+  ok <- all(is.finite(checks)) && max(checks[, "Rhat"]) < 1.01 &&
+    min(checks[, "bulk"]) >= 400
+  list(chains = chains, check = checks, ok = ok)
+}
+set.seed(500108)
+sim_X <- cbind(1, x = runif(200, -2, 2))
+sim_beta <- rbind(c(-1, .6), c(1, -.3))
+sim_z <- sample.int(2, 200, replace = TRUE, prob = c(.4, .6))
+sim_mu <- rowSums(sim_X * sim_beta[sim_z, ])
+sim_y <- rnorm(200, sim_mu, c(.35, .45)[sim_z])
+sim_mix <- mix_fit(sim_X, sim_y)
+mix_table <- function(fit) {
+  tab <- fit$check
+  tab[, "bulk"] <- round(tab[, "bulk"])
+  knitr::kable(tab, digits = 4)
+}
+mix_table(sim_mix)
+```
+
+The table preserves chain identity. Each rank-normalized split
+$\widehat R$ and bulk effective sample size uses a 5,000 by 2 matrix.
+We inspect the intercept gap before combining results. The generating
+labels were used only to create the observations.
+
+```{r hw08-line-check, fig.width=8.5, fig.height=4, fig.cap=paste0("Recovery and agreement after relabeling. Maximum R-hat ", round(max(sim_mix$check[,3]),4), ", minimum bulk ESS ", round(min(sim_mix$check[,4])), ".")}
+mix_col <- c("#18647F", "#B15129")
+mix_lines <- function(b) {
+  abline(b[2], b[3], col = mix_col[1], lwd = 2)
+  abline(b[4], b[5], col = mix_col[2], lwd = 2)
+}
+sim_gap <- sapply(sim_mix$chains, function(A) A[, "a2"] - A[, "a1"])
+mix_old <- par(mfrow = c(1, 2), mar = c(4, 4, 2, 1))
+plot(sim_X[,2], sim_y, pch = 16, col = "#56697170",
+     xlab = "Predictor", ylab = "Response", main = "Known and fitted lines")
+for (k in 1:2) abline(sim_beta[k, 1], sim_beta[k, 2], lty = 2, lwd = 2)
+if (sim_mix$ok) mix_lines(rowMeans(sim_mix$check[, 1:2])) else
+  for (A in sim_mix$chains) mix_lines(colMeans(A))
+legend("bottomright", c("Generating", "Fitted"), lty = c(2,1),
+       col = c("black", mix_col[1]), bty = "n", cex = .85)
+matplot(3001:8000, sim_gap, type = "l", lty = 1, col = adjustcolor(mix_col,.65),
+        ylim = c(min(sim_gap), max(sim_gap) + .2 * diff(range(sim_gap))),
+        xlab = "Sweep", ylab = "Intercept gap", main = "Retained draws")
+abline(h = 2, lty = 2)
+legend("top", c("Chain 1", "Chain 2"), horiz = TRUE, lty = 1, col = mix_col, bty = "n")
+par(mix_old)
+```
+
+The gap traces overlap near the generating gap of 2. The largest
+$\widehat R$ is below 1.01 and the smallest bulk ESS exceeds 400, so
+we average the two equal-length chains. The fitted lines have intercepts
+$-1.053$ and $0.890$ and slopes $0.602$ and $-0.242$. The second line is
+a little flatter than its generating slope of $-0.3$. Deviations from the dashed lines also reflect the
+noise in a single sample of 200. The fitted lines need not coincide
+with the generating lines, particularly near their intersection.
+
+## How often does the model predict a quiet morning? {#hw08-q3}
+
+*Fall 2026 · HW 8, Q3*
+
+We use all 363 recorded mornings at 08:00 in 2011 from the
+[UCI Bike Sharing data](https://doi.org/10.24432/C5W894), selected by
+`yr == 0` and `hr == 8`. The predictor is standardized temperature,
+and the response is standardized $\log(1+\mathrm{count})$. We keep
+the original sample means and SDs fixed for replication.
+
+```{r hw08-bike-fit}
+bike <- read.csv(system.file("extdata", "bike_mornings.csv",
+                             package = "BayesComp", mustWork = TRUE))
+bike_log <- log1p(bike$cnt)
+bike_X <- cbind(1, x = as.numeric(scale(bike$temp)))
+bike_y <- as.numeric(scale(bike_log))
+bike_cut <- (log(101)-mean(bike_log))/sd(bike_log)
+stopifnot(nrow(bike_X) == 363L, all((bike_y < bike_cut) == (bike$cnt < 100)))
+bike_mix <- mix_fit(bike_X, bike_y)
+mix_table(bike_mix)
+```
+
+For each of 100 evenly spaced draws from each chain, a replicate shares
+one set of parameters across all 363 mornings. We redraw every label and
+response. The event is a continuous replicated response below the
+standardized cutoff for 100 rentals. Rounding back to counts would move
+that cutoff.
+
+```{r hw08-bike-check, fig.width=8.5, fig.height=4, fig.cap="Observed temperatures stay fixed. On the right the vertical line marks the observed fraction below 100 rentals."}
+bike_rep <- function(d) {
+  k <- 1L + (runif(nrow(bike_X)) > d[1])
+  mu <- d[c(2,4)][k] + bike_X[,2]*d[c(3,5)][k]
+  mean(rnorm(length(k), mu, sqrt(d[c(6,7)][k])) < bike_cut)
+}
+bike_frac <- sapply(bike_mix$chains, function(A) {
+  idx <- round(seq(1, nrow(A), length.out = 100))
+  apply(A[idx, ], 1, bike_rep)
+})
+bike_obs <- mean(bike$cnt < 100)
+bike_old <- par(mfrow = c(1, 2), mar = c(4, 4, 2, 1))
+plot(bike_X[,2], bike_y, pch = 16, col = "#53697965", xlab = "Standardized temperature",
+     ylab = "Standardized log rentals", main = "Morning demand")
+if (bike_mix$ok) mix_lines(rowMeans(bike_mix$check[, 1:2])) else
+  for (A in bike_mix$chains) mix_lines(colMeans(A))
+abline(h = bike_cut, lty = 3)
+hist(as.vector(bike_frac), breaks = 15, col = "#A6CEDB", border = "white",
+     xlim = range(bike_frac, bike_obs), xlab = "Fraction below 100 rentals",
+     main = "200 replicated datasets")
+abline(v = bike_obs, col = "#B15129", lwd = 3)
+par(bike_old)
+round(c(observed = bike_obs, quantile(bike_frac, c(.025, .5, .975))), 3)
+```
+
+The two bike chains also pass the screening checks. They help detect problems
+without proving convergence. At average temperature the two estimated centers are
+`r round(mean(bike_mix$check["a1", 1:2]),2)` and
+`r round(mean(bike_mix$check["a2", 1:2]),2)` sample SDs from the overall
+mean on the log scale. The observed quiet-morning fraction is
+`r round(bike_obs,3)`. In `r sum(bike_frac >= bike_obs)` of 200 replicates
+the fraction is at least this large. The observed fraction lies close
+to the predictive median, so this check raises little concern about the
+overall frequency of quiet mornings. These lines describe demand
+patterns. A temperature-only mixture with constant weights omits the
+working-day schedule and dependence between nearby mornings.
+
+---
+
+[Worked example index](../practice.html)
+
+Rendered with R `r getRversion()` and BayesComp `r packageVersion("BayesComp")`.

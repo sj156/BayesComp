@@ -1,0 +1,549 @@
+---
+title: "Section 10 — Hamiltonian Monte Carlo"
+subtitle: "STA5001 R Computational Companion"
+author: "STA5001 Bayesian & Computational Statistics"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: show
+    code_download: true
+    self_contained: true
+    math_method: mathml
+---
+
+Trace the ridge proposal in the slides, reverse it, and use a tree of leapfrog steps to estimate a probability for the 32 cars in the notes. The final investigation works through the prediction and force calculations from the three applications.
+
+```{r setup}
+library(BayesComp)
+set.seed(500110)
+knitr::opts_chunk$set(fig.width=7, fig.height=3.8, dpi=120)
+blue <- "#1f6681"; orange <- "#b55b36"
+```
+
+# 10.1 Constructing a Hamiltonian Monte Carlo update
+
+The correlation-$0.99$ bivariate standard normal target has variances $1.99$ and $0.01$ on its orthogonal principal axes $(u,v)$. Start at the origin with momentum $(1,1)$ and unit mass. Which component changes direction first?
+
+```{r ridge}
+variances <- c(u=1.99,v=.01)
+energy <- function(q,p,v) sum(q^2/v+p^2)/2
+trajectory <- function(q,p,v,eps,L) {
+  out <- matrix(c(q,p),nrow=L+1,ncol=2*length(q),byrow=TRUE)
+  for (i in seq_len(L)) {
+    p <- p-eps*q/v/2
+    q <- q+eps*p
+    p <- p-eps*q/v/2
+    out[i+1,] <- c(q,p)
+  }
+  out
+}
+path <- trajectory(c(0,0),c(1,1),variances,.05,12)
+colnames(path) <- c("u","v","pu","pv")
+end <- path[nrow(path),]
+delta <- energy(end[1:2],end[3:4],variances)-1
+print(signif(c(end,delta_H=delta,accept=min(1,exp(-delta))),5))
+stopifnot(abs(exp(-delta)-.9984) < .0001)
+xx <- seq(-.9,1,length.out=100)
+yy <- seq(-.28,.28,length.out=100)
+contour(xx,yy,outer(xx^2/1.99,yy^2/.01,"+")/2,
+        levels=c(.2,.5,1,2,3),col="grey72",
+        xlab="Long axis u",ylab="Narrow axis v",main="Twelve leapfrog steps")
+lines(path[,1:2],type="o",pch=19,col=blue,lwd=2)
+points(end[1],end[2],pch=21,bg=orange,cex=1.4)
+```
+
+The narrow-direction force is $-v/0.01$. At $v=0.05$ it is already $-5$. The long coordinate advances while the narrow coordinate turns back. The acceptance probability tests the **whole** trajectory.
+
+## Investigation — Mass and momentum {#investigate-101}
+
+Keep the same two principal axes. For coordinate variance $v_j$ and mass $m_j$, a quarter period takes time $\pi\sqrt{v_jm_j}/2$. Choose masses proportional to the inverse variances so that this time is common to both axes. Use exact motion to isolate the momentum refresh.
+
+```{r mass-refresh}
+quarter_turn <- function(v,m,refresh_sd,n=5000) {
+  stopifnot(max(v*m)-min(v*m)<1e-12)
+  q <- numeric(length(v))
+  out <- matrix(NA_real_,n,2*length(v)+1)
+  for (i in seq_len(n)) {
+    p <- rnorm(length(v),sd=refresh_sd)
+    next_q <- sqrt(v/m)*p
+    next_p <- -sqrt(m/v)*q
+    error <- sum((next_q^2-q^2)/v+(next_p^2-p^2)/m)/2
+    out[i,] <- c(p,next_q,error)
+    q <- next_q
+  }
+  out
+}
+```
+
+Start with `v=1` and `m=4`. Compare refresh standard deviations `sqrt(m)` and `1`. Repeat on the ridge with `v=variances` and `m=1/v`. Estimate each momentum and position variance and the largest absolute energy error. Which checks would catch a program that refreshes both momenta at unit variance?
+
+# 10.2 Geometry and invariance
+
+**Reverse a numerical trajectory.** Flip the endpoint momentum and apply the same positive steps. Flip once more to restore the original phase-space state. The reversibility check concerns the discrete integrator itself. Each half kick and drift is a shear with determinant one.
+
+```{r reversibility}
+back <- trajectory(end[1:2],-end[3:4],variances,.05,12)
+restored <- c(tail(back,1)[1:2],-tail(back,1)[3:4])
+max(abs(restored-c(0,0,1,1)))
+stopifnot(max(abs(restored-c(0,0,1,1))) < 1e-12)
+pair <- trajectory(1,0,1,1,1)
+H <- rowSums(pair^2)/2
+change <- diff(H)
+round(c(forward_change=change,forward_accept=min(1,exp(-change)),
+        reverse_change=-change,reverse_accept=min(1,exp(change))),5)
+```
+
+**Compare numerical and exact flow.** For $H=(q^2+p^2)/2$, starting at $(1,0)$ gives $(\cos t,-\sin t)$. Hold travel time fixed at two and halve the step repeatedly.
+
+```{r energy-check}
+steps <- 2^(1:7)
+error <- sapply(steps,function(L) {
+  z <- tail(trajectory(1,0,1,2/L,L),1)
+  sqrt(sum((z-c(cos(2),-sin(2)))^2))
+})
+plot(2/steps,error,log="xy",type="b",pch=19,col=blue,xlab="Step size",
+     ylab="Endpoint error",main="Global error at fixed travel time")
+lines(2/steps,tail(error,1)*(max(steps)/steps)^2,lty=2,col=orange)
+```
+
+The dashed reference has slope two on logarithmic axes. The accepted-flow identity combines volume preservation, reversal and the Metropolis test. Small integration error alone does not prove that identity.
+
+## Investigation — Which checks does a proposal pass? {#investigate-102}
+
+Apply the reversal check above to $T(q,p)=(2p,q/2)$ by composing $T$ with itself. The momentum reversal is already part of this involution. For several starting pairs, record the return error and the forward energy change separately. Compare the two accepted flows using the density proportional to $\exp(-H)$. Which checks still pass if the program accepts every proposal? What additional calculation verified volume preservation for leapfrog?
+
+# 10.3 The No-U-Turn Sampler
+
+**Manual transmission at average weight and horsepower.** Standardize both predictors using the 32 cars. Use independent $N(0,10^2)$ priors on the three logistic coefficients. In the centered covariates the target prediction equals $E[\operatorname{logit}^{-1}(\beta_0)\mid y]$. Whiten around the posterior mode using a Cholesky factor of its inverse Hessian.
+
+```{r whiten}
+X <- cbind(1,scale(as.matrix(mtcars[,c("wt","hp")])))
+y <- mtcars$am
+potential_beta <- function(b) {
+  eta <- drop(X %*% b)
+  list(U=sum(pmax(eta,0)+log1p(exp(-abs(eta)))-y*eta)+sum(b^2)/200,
+       g=drop(crossprod(X,plogis(eta)-y))+b/100)
+}
+mode <- optim(numeric(3),function(b) potential_beta(b)$U,
+              function(b) potential_beta(b)$g,method="BFGS",
+              control=list(reltol=1e-12))$par
+p <- plogis(drop(X %*% mode))
+A <- t(chol(solve(crossprod(X,(p*(1-p))*X)+diag(.01,3))))
+whitened <- function(q) {
+  at <- potential_beta(mode+drop(A %*% q))
+  list(U=at$U,g=drop(crossprod(A,at$g)))
+}
+```
+
+At each sweep, `slice_nuts_step()` draws a momentum and slice height. It doubles the tree forward or backward, checks both endpoints for turns in each subtree, and samples from the eligible states. Use the notes' fixed step size of 0.40 and depth cap of 7. These shorter classroom runs use 2,000 retained draws per chain.
+
+```{r cars}
+one_chain <- function(q) {
+  prob <- work <- numeric(2000)
+  for (t in 1:2300) {
+    next_state <- slice_nuts_step(q,whitened,.4,max_depth=7)
+    q <- next_state$position
+    if (t>300) {
+      b <- mode + drop(A %*% q)
+      prob[t-300] <- plogis(b[1])
+      work[t-300] <- next_state$steps
+    }
+  }
+  list(prob=prob,work=work)
+}
+chains <- lapply(list(c(-2,-2,-2),c(2,2,2),c(-2,2,-2),c(2,-2,2)),one_chain)
+prob <- sapply(chains,"[[","prob")
+mcse <- apply(prob,2,function(z) batch_precision(z,50)["mcse"])
+c(estimate=mean(prob),pooled_mcse=sqrt(sum(mcse^2))/length(mcse),
+  median_steps=median(unlist(lapply(chains,"[[","work"))))
+par(mfrow=c(1,2),mar=c(4,4,2,1))
+barplot(table(unlist(lapply(chains,"[[","work"))),col=blue,
+        xlab="New leapfrog steps",ylab="Transitions",main="Tree work")
+running <- apply(prob,2,function(v) cumsum(v)/seq_along(v))
+keep <- seq(100,nrow(running),by=20)
+matplot(keep,running[keep,],type="l",lty=1:4,col=c(blue,orange,"grey35","#876886"),
+        main="Four chains",xlab="Retained transitions",ylab="Running prediction")
+abline(h=.145,lty=3)
+```
+
+The dotted line marks the notes' independent importance-sampling estimate, 0.145. The longer four-chain NUTS run reported on the slide gives 0.146 (MCSE 0.00091). Compare the shorter run's difference with its own MCSE. The per-sweep work varies even at a fixed step size.
+
+## Investigation — The cost of a prediction {#investigate-103}
+
+For each car chain use one value of `prob` per retained transition, including repeated positions. Estimate the effective number of draws by dividing the sample variance of those values by the squared batch standard error. Divide the **total** leapfrog work recorded in `chains[[j]]$work` for chain $j$ by this effective number. Which chain took the fewest steps per effective draw? Compare with the ranking by median tree size. Explain why counting all on-slice leaves as posterior draws would change the calculation.
+
+# 10.4 HMC in published data analyses
+
+**CIFAR photographs.** Use the recorded paired counts from the notes' two-class classroom analysis of 400 held-out photographs. In the paired comparison, 12 labels became correct and 11 became incorrect. One label change alters the accuracy by $1/400$. The negative log score uses the probabilities assigned to observed labels before thresholding.
+
+```{r cifar}
+pairs <- matrix(c(284,11,12,93),2,byrow=TRUE,
+                dimnames=list(clean=c("correct","incorrect"),
+                              strongest_loss=c("correct","incorrect")))
+print(pairs)
+c(clean=sum(pairs[1,])/sum(pairs), strongest=sum(pairs[,1])/sum(pairs))
+# Image 114: first three clean-image draws, then the all-draw probability.
+three <- c(.7560884330,.7593295580,.7016301598)
+p_true <- c(clean=.7966056397,strongest=.7784056416)
+c(three_draw_mean=mean(three),negative_log_score=-log(p_true))
+```
+
+Clean accuracy is 73.75% and the strongest-loss accuracy is 74.00%. Mean negative log score across all images rose from 0.5364 to 0.5512. These are archived classroom results. The calculation above reconstructs the paired accuracy and one image's score.
+
+**Wildflowers.** The slides compare flowering at zero and five pods on the same 607 plant–year records. Reconstruct the first archived draw for plant 104 in year 1 from the rounded coefficients in the notes. Keep both random intercepts fixed in the paired predictions.
+
+```{r flowers}
+eta0 <- -.9182 + 1.2457 + .6639
+eta5 <- eta0+5*(-.0932+.0557)
+probability <- plogis(c(zero=eta0,five=eta5))
+c(probability,change_points=100*diff(probability))
+```
+
+The cohort calculation averages 607 within-draw differences before summarizing across draws. The notes report a posterior mean change of −2.82 points and a 95% interval from −6.87 to 0.12. A single plant's contrast can differ from this average.
+
+**Notre Dame graph.** An observed edge requires a positive latent count. At a fixed weight vector, doubling one link's latent count changes the continuous HMC force at both endpoints. Reproduce the three-page illustration with $w_*=\tau/2=\sigma=1/2$. Here $S=w_*+\sum_iw_i$.
+
+```{r forces}
+w <- c(.5,1,.5)
+S <- sum(w)+.5
+force <- function(count_totals) count_totals-.5-(2*S+1)*w
+rbind(one_count_per_link=force(c(1,2,1)),
+      doubled_first_link=force(c(2,3,1)))
+```
+
+Page 2's force changes from −4.5 to −3.5. This calculation holds hyperparameters fixed during the weight update. In the published graph analysis, the 99% interval for the sparsity parameter was $[0.26,0.30]$. Replicated graphs still contained too few high-degree pages.
+
+## Investigation — Which observations are paired? {#investigate-104}
+
+1. Starting from `pairs`, move equal counts out of both off-diagonal cells and into the two diagonal cells. Check the margins at each step. Estimate the standard error of the accuracy change using one difference per image. Which table gives the smallest standard error? Could you recover the mean log score change from that table?
+2. Reconstruct the two flowering probabilities for plant 104. Which terms must stay fixed as the pod count changes? Write down the order of averaging if there are 607 records per posterior draw. Explain why the standard deviation across records, the posterior standard deviation of the cohort contrast and its Monte Carlo standard error answer different questions.
+
+# Worked example — HMC and Pólya–Gamma sampling for image classification {#practice-10}
+
+Can a classifier keep calling a photograph an automobile as its confidence falls?
+Revisit the photographs in §10.4. The lecture sampled all 25 network parameters.
+Here we fix the hidden weights and biases at the posterior mode fitted to clean
+training images. We learn only the four output coefficients, so all posterior
+uncertainty is conditional on the fitted hidden layer.
+
+```{r hw10-images, echo=FALSE, out.width="70%", fig.align="center", fig.cap="Airplane 90 and automobile 114. Each pair shows the clean image followed by severe contrast loss."}
+knitr::include_graphics(system.file("figures", "cifar_examples.png",
+                                    package = "BayesComp", mustWork = TRUE))
+```
+
+The computation uses the `BayesLogit` and `posterior` packages.
+The supplied features use the lecture's training and test indices and its
+training-only transformation of [CIFAR-10](https://www.cs.toronto.edu/~kriz/cifar.html)
+and [CIFAR-10-C](https://zenodo.org/records/2535967).
+
+## One posterior for two samplers {#hw10-q1}
+
+*Fall 2026 · HW 10, Q1*
+
+Let $y_i=1$ for an automobile and $0$ for an airplane. The columns `h1`, `h2`
+and `h3` give the hidden responses. Use only the 320 training rows for fitting.
+For $\beta=(a,v_1,v_2,v_3)^\top\sim N_4(0,I_4)$, define
+$$
+x_i^\top=(1,h_{i1}/\sqrt{3},h_{i2}/\sqrt{3},h_{i3}/\sqrt{3}),
+\qquad \eta_i=x_i^\top\beta,\qquad \sigma(t)=(1+e^{-t})^{-1}.
+$$
+Given $X$ and $\beta$, the labels are independent Bernoulli variables with
+probabilities $\sigma(\eta_i)$.
+
+```{r hw10-training}
+hw10_data <- read.csv(system.file("extdata", "cifar_features.csv",
+                                 package = "BayesComp", mustWork = TRUE))
+hw10_train <- subset(hw10_data, split == "train")
+hw10_design <- function(d) {
+  cbind(intercept = 1, as.matrix(d[c("h1", "h2", "h3")]) / sqrt(3))
+}
+hw10_X <- hw10_design(hw10_train)
+hw10_y <- hw10_train$y
+stopifnot(nrow(hw10_X) == 320, all(hw10_train$severity == 0),
+          sum(hw10_y == 0) == 160, sum(hw10_y == 1) == 160)
+with(hw10_data, table(split, severity))
+```
+
+**HMC potential.** For one image the Bernoulli probability of its label is
+$e^{y_i\eta_i}/(1+e^{\eta_i})$. Multiplying these factors and the prior gives,
+up to a constant,
+$$
+U(\beta)=\tfrac12\beta^\top\beta+
+\sum_i\{\log(1+e^{\eta_i})-y_i\eta_i\}.
+$$
+The derivative of $\log(1+e^t)$ is $\sigma(t)$, and the derivative of
+$\eta_i$ is $x_i$. Thus $\nabla U(\beta)=\beta+X^\top\{\sigma(X\beta)-y\}$.
+At zero the intercept component is $320/2-160=0$ because the classes are
+balanced. The other components can already point toward a better fit.
+
+```{r hw10-potential}
+hw10_target <- function(q, X, y) {
+  eta <- drop(X %*% q)
+  softplus <- pmax(eta, 0) + log1p(exp(-abs(eta)))
+  list(U = sum(q^2)/2 + sum(softplus - y*eta),
+       grad = q + drop(crossprod(X, plogis(eta) - y)))
+}
+hw10_target(numeric(4), hw10_X, hw10_y)$grad
+```
+
+**Pólya–Gamma (PG) augmentation.** Put $\kappa_i=y_i-1/2$. From §9.3,
+the augmented observation contributes a factor proportional to
+$\exp(\kappa_i\eta_i-\omega_i\eta_i^2/2)f_{\mathrm{PG}(1,0)}(\omega_i)$.
+Given $\beta,y$, draw the weights independently from $\mathrm{PG}(1,\eta_i)$.
+Writing $\Omega=\mathrm{diag}(\omega_i)$, the log kernel for $\beta$ is
+$$
+-\tfrac12\beta^\top\beta+\kappa^\top X\beta
+-\tfrac12\beta^\top X^\top\Omega X\beta
+=-\tfrac12\beta^\top Q\beta+\beta^\top b,
+\quad Q=I+X^\top\Omega X,\quad b=X^\top\kappa.
+$$
+Completing the square gives $\beta\mid\omega,y\sim N(Q^{-1}b,Q^{-1})$.
+Only $Q$ needs to be rebuilt after each weight draw. Both the conditional
+mean and covariance depend on this new $Q$.
+
+## Check both updates against a one-dimensional integral {#hw10-q2}
+
+*Fall 2026 · HW 10, Q2*
+
+**One HMC transition.** Refresh the momentum from $N(0,I)$ and independently
+choose $L$ uniformly from 5 through 12. For each $L$, the leapfrog trajectory
+with its final momentum flip is volume preserving and reversible, as in §10.2.
+For $H(q,r)=U(q)+r^\top r/2$, accept the endpoint with probability
+$\min\{1,\exp(H_{\mathrm{start}}-H_{\mathrm{end}})\}$. The random choice
+of $L$ mixes these valid updates with weights independent of the state.
+
+```{r hw10-hmc}
+hw10_hmc <- function(q0, X, y, eps = 0.16) {
+  q <- q0
+  r <- rnorm(length(q))
+  L <- sample(5:12, 1)
+  at <- hw10_target(q, X, y)
+  H0 <- at$U + sum(r^2)/2
+  for (i in seq_len(L)) {
+    r <- r - eps*at$grad/2
+    q <- q + eps*r
+    at <- hw10_target(q, X, y)
+    r <- r - eps*at$grad/2
+  }
+  r <- -r
+  H1 <- at$U + sum(r^2)/2
+  accepted <- log(runif(1)) < min(0, H0 - H1)
+  list(q = if (accepted) q else q0, accepted = accepted)
+}
+```
+
+**One PG sweep.** For $Q=C^\top C$ and $z\sim N(0,I)$, the covariance of
+$C^{-1}z$ is $C^{-1}C^{-\top}=Q^{-1}$. Two triangular solves give the
+conditional mean. Multiplying rows by $\omega_i$ avoids storing a diagonal
+matrix. The function below uses the exact PG generator from §9.3.
+
+```{r hw10-pg}
+hw10_pg <- function(q, X, b) {
+  eta <- drop(X %*% q)
+  omega <- BayesLogit::rpg.devroye(length(eta), 1, eta)
+  C <- chol(diag(ncol(X)) + crossprod(X, omega * X))
+  m <- backsolve(C, forwardsolve(t(C), b))
+  list(q = m + backsolve(C, rnorm(length(q))), accepted = NA)
+}
+```
+
+**The same run budget.** Each method starts four chains from the same
+four positions. All free coefficients in a chain start at the same value.
+We discard 500 updates and keep 1,500, including every repeated state.
+The timer covers only those retained updates. Chains run sequentially.
+Setting the seed once gives each chain and method fresh draws.
+
+```{r hw10-run}
+hw10_run <- function(X, y, warmup = 500L, keep = 1500L) {
+  b <- drop(crossprod(X, y - 0.5))
+  chain <- function(start, step) {
+    q <- rep(start, ncol(X))
+    for (i in seq_len(warmup)) q <- step(q)$q
+    draws <- matrix(NA_real_, keep, ncol(X))
+    accepted <- logical(keep)
+    begin <- proc.time()[["elapsed"]]
+    for (i in seq_len(keep)) {
+      state <- step(q)
+      q <- state$q
+      draws[i, ] <- q
+      accepted[i] <- state$accepted
+    }
+    seconds <- proc.time()[["elapsed"]] - begin
+    list(draws = draws, accepted = sum(accepted), seconds = seconds)
+  }
+  steps <- list(HMC = function(q) hw10_hmc(q, X, y),
+                PG = function(q) hw10_pg(q, X, b))
+  lapply(steps, function(step) lapply(c(-1, 0, 0.5, 1), chain, step = step))
+}
+set.seed(5001102)
+hw10_X1 <- hw10_X[, "h1", drop = FALSE]
+hw10_small <- hw10_run(hw10_X1, hw10_y)
+```
+
+**An independent check.** Fix $a=v_2=v_3=0$ and leave $t=v_1$ free. The
+linear predictor is $t h_{i1}/\sqrt{3}$. On an equally spaced grid we
+can use weights $w_j=\exp(\ell_j-\max_k\ell_k)$ for the log posterior
+$\ell_j$. The grid spacing cancels in $\sum_j t_jw_j/\sum_jw_j$.
+Here we compute the log likelihood directly from the Bernoulli mass
+function to check the potential as well as both samplers.
+
+```{r hw10-reference}
+hw10_grid_mean <- function(dx) {
+  t <- seq(-8, 8, by = dx)
+  logpost <- vapply(t, function(z) {
+    p <- plogis(hw10_X1[, 1] * z)
+    dnorm(z, log = TRUE) + sum(dbinom(hw10_y, 1, p, log = TRUE))
+  }, numeric(1))
+  weighted.mean(t, exp(logpost - max(logpost)))
+}
+hw10_ref <- hw10_grid_mean(0.01)
+stopifnot(abs(hw10_grid_mean(0.005) - hw10_ref) < 1e-8)
+hw10_check <- t(vapply(hw10_small, function(chains) {
+  t <- sapply(chains, function(ch) ch$draws[, 1])
+  se <- posterior::mcse_mean(t)
+  c(grid = hw10_ref, simulated = mean(t), MCSE = se,
+    difference_in_MCSE = (mean(t) - hw10_ref)/se)
+}, numeric(4)))
+round(hw10_check, 5)
+```
+
+The reference is about 2.7082. Both means are within three Monte Carlo
+standard errors (MCSEs) of it. This checks a shared one-column problem.
+The four-column fit also needs a check on mixing in each coefficient and the prediction.
+
+## Compare precision and predict under contrast loss {#hw10-q3}
+
+*Fall 2026 · HW 10, Q3*
+
+Restore the intercept and all three responses. Pair test images by ID
+and verify that every pair has the same label. We use both versions of
+each test image with the same coefficient draws.
+
+```{r hw10-test-pairs}
+hw10_fit <- hw10_run(hw10_X, hw10_y)
+hw10_clean <- subset(hw10_data, split == "test" & severity == 0)
+hw10_severe <- subset(hw10_data, split == "test" & severity == 5)
+stopifnot(nrow(hw10_clean) == 400, nrow(hw10_severe) == 400,
+          !anyDuplicated(hw10_clean$image_id), !anyDuplicated(hw10_severe$image_id),
+          setequal(hw10_clean$image_id, hw10_severe$image_id))
+hw10_severe <- hw10_severe[match(hw10_clean$image_id, hw10_severe$image_id), ]
+stopifnot(identical(hw10_clean$y, hw10_severe$y))
+hw10_X0 <- hw10_design(hw10_clean)
+hw10_X5 <- hw10_design(hw10_severe)
+hw10_id <- match(114, hw10_clean$image_id)
+```
+
+**How precise is the prediction for automobile 114?** At each draw compute
+$g(\beta)=\sigma(x_{114,0}^\top\beta)$. The diagnostic functions below
+receive matrices with iterations in rows and chains in columns. We check
+rank-normalized split $\widehat R$ separately for all four coefficients
+and the probability itself before pooling.
+
+```{r hw10-diagnostics}
+hw10_series <- lapply(hw10_fit, function(chains) {
+  series <- lapply(1:4, function(j) sapply(chains, function(ch) ch$draws[, j]))
+  names(series) <- c("a", "v1", "v2", "v3")
+  series$g <- sapply(chains, function(ch) {
+    plogis(drop(ch$draws %*% hw10_X0[hw10_id, ]))
+  })
+  series
+})
+hw10_rhat <- sapply(hw10_series, function(s) vapply(s, posterior::rhat, 0))
+round(hw10_rhat, 5)
+hw10_bad <- !is.finite(hw10_rhat) | hw10_rhat > 1.01
+for (method in colnames(hw10_rhat)) {
+  for (key in rownames(hw10_rhat)[hw10_bad[, method]]) {
+    message(method, " ", key, " requires inspection. Pooled results are provisional.")
+    matplot(hw10_series[[method]][[key]], type = "l",
+            xlab = "Iteration", ylab = key, main = method)
+  }
+}
+```
+
+```{r hw10-efficiency}
+hw10_perf <- t(vapply(names(hw10_fit), function(method) {
+  g <- hw10_series[[method]]$g
+  seconds <- sum(vapply(hw10_fit[[method]], function(ch) ch$seconds, 0))
+  c(mean = mean(g), MCSE = posterior::mcse_mean(g),
+    Rhat = posterior::rhat(g), ESS_per_second = posterior::ess_mean(g)/seconds,
+    seconds = seconds)
+}, numeric(5)))
+hw10_accepted <- sum(vapply(hw10_fit$HMC, function(ch) ch$accepted, 0))
+hw10_total <- length(hw10_series$HMC$g)
+knitr::kable(hw10_perf, digits = c(5, 5, 5, 1, 3),
+             caption = sprintf("Clean image 114. HMC accepted %d/%d proposals (%.1f%%).",
+                               hw10_accepted, hw10_total, 100*hw10_accepted/hw10_total))
+hw10_gap <- abs(diff(hw10_perf[, "mean"])) / sqrt(sum(hw10_perf[, "MCSE"]^2))
+hw10_best <- rownames(hw10_perf)[which.max(hw10_perf[, "ESS_per_second"])]
+```
+
+All ten $\widehat R$ values are below 1.01 for these runs. The absolute
+difference in means is `r round(hw10_gap, 2)` combined standard
+errors, using $\sqrt{\mathrm{MCSE}_{\mathrm{HMC}}^2+\mathrm{MCSE}_{\mathrm{PG}}^2}$
+for independent runs. **`r hw10_best`** gives more effective draws per second
+for this prediction on this run. The ranking reflects both serial dependence
+and cost. For 6,000 draws HMC has the smaller MCSE. It evaluates the gradient at the start and after each of 5 to 12
+steps. PG generates 320 auxiliary variables and factors a four-dimensional
+matrix once. Timing varies by machine and implementation.
+
+**Which images lose confidence?** We now stack chains for prediction.
+First average automobile probabilities over draws, then convert to
+observed-class probabilities $c_{is}$ using the known labels.
+The threshold for predicting automobile is $\bar p_{is}\geq 0.5$.
+The negative log score is $-\sum_i\log(c_{is})/400$.
+
+```{r hw10-predictions}
+hw10_predict <- function(chains) {
+  B <- do.call(rbind, lapply(chains, function(ch) ch$draws))
+  p <- cbind(clean = colMeans(plogis(B %*% t(hw10_X0))),
+             severe = colMeans(plogis(B %*% t(hw10_X5))))
+  y <- hw10_clean$y
+  observed <- y*p + (1-y)*(1-p)
+  scores <- cbind(accuracy = colMeans((p >= 0.5) == y),
+                  mean_neg_log = -colMeans(log(observed)))
+  list(observed = observed, scores = scores)
+}
+hw10_pred <- lapply(hw10_fit, hw10_predict)
+hw10_scores <- do.call(rbind, lapply(names(hw10_pred), function(method) {
+  scores <- hw10_pred[[method]]$scores
+  data.frame(method, version = rownames(scores), scores, row.names = NULL)
+}))
+knitr::kable(hw10_scores, digits = 5)
+round(sapply(hw10_pred, function(fit) fit$observed[hw10_id, ]), 4)
+```
+
+```{r hw10-paired-plot, fig.width=8, fig.height=4.1, fig.cap="Each point is a test photograph. Below the diagonal the observed class loses probability. The dashed lines mark the classification threshold."}
+local({
+  old <- par(mfrow = c(1, 2), mar = c(4, 4, 2, 1))
+  on.exit(par(old))
+  for (method in names(hw10_pred)) {
+    s <- hw10_pred[[method]]$observed
+    plot(s, xlim = c(0, 1), ylim = c(0, 1), asp = 1, pch = 16, cex = 0.65,
+         col = adjustcolor("#1f6681", 0.55), main = method,
+         xlab = "Clean probability of observed class",
+         ylab = "Severe probability of observed class")
+    abline(a = 0, b = 1, col = "grey40")
+    abline(h = 0.5, v = 0.5, lty = 2, col = "grey65")
+    points(s[hw10_id, 1], s[hw10_id, 2], pch = 21, bg = "#b55b36", cex = 1.4)
+    segments(s[hw10_id, 1], s[hw10_id, 2], 0.91, 0.64, col = "#b55b36")
+    text(0.91, 0.60, "114", font = 2, col = "#973f22")
+  }
+})
+```
+
+Both fits classify 301 of 400 clean images correctly and 295 after contrast
+loss, a drop of 1.5 percentage points. The mean negative log score rises by
+about 0.031 for each sampler. Automobile 114 stays on the automobile side
+of the threshold, yet its probability falls from about 0.796 to 0.776.
+The score records that loss even though this image contributes no change
+to accuracy. The two samplers agree closely on the contrast effect.
+The archived calculation in §10.4 averaged over hidden-layer uncertainty
+as well, so its paired accuracy change can differ from this one.
+
+---
+
+[Worked example index](../practice.html)
+
+R `r getRversion()` · BayesComp `r packageVersion("BayesComp")`

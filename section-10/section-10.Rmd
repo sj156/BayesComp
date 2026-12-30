@@ -56,6 +56,29 @@ points(end[1],end[2],pch=21,bg=orange,cex=1.4)
 
 The narrow-direction force is $-v/0.01$. At $v=0.05$ it is already $-5$. The long coordinate advances while the narrow coordinate turns back. The acceptance probability tests the **whole** trajectory.
 
+## Investigation — Mass and momentum {#investigate-101}
+
+Keep the same two principal axes. For coordinate variance $v_j$ and mass $m_j$, a quarter period takes time $\pi\sqrt{v_jm_j}/2$. Choose masses proportional to the inverse variances so that this time is common to both axes. Use exact motion to isolate the momentum refresh.
+
+```{r mass-refresh}
+quarter_turn <- function(v,m,refresh_sd,n=5000) {
+  stopifnot(max(v*m)-min(v*m)<1e-12)
+  q <- numeric(length(v))
+  out <- matrix(NA_real_,n,2*length(v)+1)
+  for (i in seq_len(n)) {
+    p <- rnorm(length(v),sd=refresh_sd)
+    next_q <- sqrt(v/m)*p
+    next_p <- -sqrt(m/v)*q
+    error <- sum((next_q^2-q^2)/v+(next_p^2-p^2)/m)/2
+    out[i,] <- c(p,next_q,error)
+    q <- next_q
+  }
+  out
+}
+```
+
+Start with `v=1` and `m=4`. Compare refresh standard deviations `sqrt(m)` and `1`. Repeat on the ridge with `v=variances` and `m=1/v`. Estimate each momentum and position variance and the largest absolute energy error. Which checks would catch a program that refreshes both momenta at unit variance?
+
 # 10.2 Geometry and invariance
 
 **Reverse a numerical trajectory.** Flip the endpoint momentum and apply the same positive steps. Flip once more to restore the original phase-space state. The reversibility check concerns the discrete integrator itself. Each half kick and drift is a shear with determinant one.
@@ -86,6 +109,10 @@ lines(2/steps,tail(error,1)*(max(steps)/steps)^2,lty=2,col=orange)
 ```
 
 The dashed reference has slope two on logarithmic axes. The accepted-flow identity combines volume preservation, reversal and the Metropolis test. Small integration error alone does not prove that identity.
+
+## Investigation — Which checks does a proposal pass? {#investigate-102}
+
+Apply the reversal check above to $T(q,p)=(2p,q/2)$ by composing $T$ with itself. The momentum reversal is already part of this involution. For several starting pairs, record the return error and the forward energy change separately. Compare the two accepted flows using the density proportional to $\exp(-H)$. Which checks still pass if the program accepts every proposal? What additional calculation verified volume preservation for leapfrog?
 
 # 10.3 The No-U-Turn Sampler
 
@@ -143,6 +170,10 @@ abline(h=.145,lty=3)
 
 The dotted line marks the notes' independent importance-sampling estimate, 0.145. The longer four-chain NUTS run reported on the slide gives 0.146 (MCSE 0.00091). Compare the shorter run's difference with its own MCSE. The per-sweep work varies even at a fixed step size.
 
+## Investigation — The cost of a prediction {#investigate-103}
+
+For each car chain use one value of `prob` per retained transition, including repeated positions. Estimate the effective number of draws by dividing the sample variance of those values by the squared batch standard error. Divide the **total** leapfrog work recorded in `chains[[j]]$work` for chain $j$ by this effective number. Which chain took the fewest steps per effective draw? Compare with the ranking by median tree size. Explain why counting all on-slice leaves as posterior draws would change the calculation.
+
 # 10.4 HMC in published data analyses
 
 **CIFAR photographs.** Use the recorded paired counts from the notes' two-class classroom analysis of 400 held-out photographs. In the paired comparison, 12 labels became correct and 11 became incorrect. One label change alters the accuracy by $1/400$. The negative log score uses the probabilities assigned to observed labels before thresholding.
@@ -183,6 +214,11 @@ rbind(one_count_per_link=force(c(1,2,1)),
 ```
 
 Page 2's force changes from −4.5 to −3.5. This calculation holds hyperparameters fixed during the weight update. In the published graph analysis, the 99% interval for the sparsity parameter was $[0.26,0.30]$. Replicated graphs still contained too few high-degree pages.
+
+## Investigation — Which observations are paired? {#investigate-104}
+
+1. Starting from `pairs`, move equal counts out of both off-diagonal cells and into the two diagonal cells. Check the margins at each step. Estimate the standard error of the accuracy change using one difference per image. Which table gives the smallest standard error? Could you recover the mean log score change from that table?
+2. Reconstruct the two flowering probabilities for plant 104. Which terms must stay fixed as the pod count changes? Write down the order of averaging if there are 607 records per posterior draw. Explain why the standard deviation across records, the posterior standard deviation of the cohort contrast and its Monte Carlo standard error answer different questions.
 
 # Worked example — HMC and Pólya–Gamma sampling for image classification {#practice-10}
 

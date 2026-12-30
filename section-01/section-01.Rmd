@@ -25,7 +25,7 @@ notes_figure <- function(file) {
 Work through the examples in order. Section numbers follow the STA5001
 lecture notes, which develop the models and algorithms used here. Open
 `section-01.Rmd` in RStudio and choose **Knit** to reproduce the outputs.
-From the repository root, run `R CMD INSTALL BayesComp` in a terminal to install the matching package and figures.
+Use `BayesComp::companion()` for the full index and `BayesComp::copy_companion(1)` for a working copy.
 
 # Section 1.1 — Bayesian Estimation Under Uncertainty
 
@@ -70,6 +70,25 @@ legend("topleft", c("Prior", "Posterior"),
 The posterior weight on the high-bias coin is 3/7. Mixing both head probabilities
 gives a next-head probability of 13/28. **Extension.** Repeat under equal prior
 weights. The high-bias posterior then rises to 3/4 and the prediction to 5/8.
+
+## Investigation — Which coin is favored? {#investigate-11}
+
+Change only the prior probability of the high-bias coin. Before
+rerunning the filter, find the probability at which the two posterior
+weights tie. At this prior, what is the probability of a head next?
+
+```{r s11-prior-odds}
+s11_filter <- function(p) {
+  mass <- c(1-p, p) * coin_likelihood
+  weights <- mass / sum(mass)
+  c(high=weights[2], next_head=sum(coin_values * weights))
+}
+stopifnot(abs(s11_filter(.2)["next_head"] - coin_prediction) < 1e-12)
+```
+
+Evaluate `s11_filter` on either side of your answer. For which priors
+does the sequence favor the high-bias coin while the posterior favors
+the low-bias coin? Explain the distinction using the joint table.
 
 ## Worked example — Filtering the two-coin experiment {#practice-01}
 
@@ -170,6 +189,10 @@ knitr::kable(data.frame(false_negative_cost=cost_ratio, disease_probability=prob
 ```
 
 The threshold is $1/(1+r)$. Changing the relative loss changes the action at the same posterior probability.
+
+## Investigation — When does the decision change? {#investigate-12}
+
+Find the smallest loss ratio at which the two actions tie. Keep sensitivity and specificity fixed. If the prevalence is halved, predict which way the boundary moves. Check your prediction using posterior odds. Which change affects the posterior and which affects only the decision?
 
 # Section 1.3 — Strategies for Bayesian Computation
 
@@ -370,6 +393,32 @@ simulation error. The Gaussian tail stays near 0.8551 because local curvature
 fixes the fitted shape. The earlier exact tail, 0.8867, belongs to the uniform
 prior on $\theta$.
 
+## Investigation — Posterior tails on two scales {#investigate-13}
+
+Return to the uniform prior for the success probability. Seven successes
+in ten trials give a $\operatorname{Beta}(8,4)$ posterior. Keep this
+posterior fixed when changing coordinates. Which Gaussian approximation
+would you trust for $P(\theta>t\mid x)$ as $t$ approaches one?
+
+```{r s13-tail-thresholds}
+s13_cut <- seq(.5, .95, by=.05)
+s13_exact <- pbeta(s13_cut, 8, 4, lower.tail=FALSE)
+s13_gaussian <- pnorm(s13_cut, .7, sqrt(.021), lower.tail=FALSE)
+s13_eta <- qlogis(s13_cut)
+stopifnot(max(abs(plogis(s13_eta)-s13_cut)) < 1e-12)
+```
+
+1. Use the Jacobian to obtain the log density of $\eta=\log\{\theta/(1-\theta)\}$.
+   Fit a Gaussian at its mode using the negative second derivative.
+   Evaluate its upper tail at `s13_eta`.
+2. Tabulate the exact tail and both signed errors. At $t=0.9$, how much
+   of the original Gaussian tail lies above one? Does ranking the fits
+   at $t=0.5$ settle which fit to use near the boundary?
+3. Choose one threshold and simulate from each fitted Gaussian.
+   Compare the simulation error with the error of the fitted law.
+   Which difference should fall by half in typical size when the
+   number of independent draws quadruples?
+
 ## Prediction for five future trials
 
 Return to the uniform prior and its Beta(8,4) posterior.
@@ -433,13 +482,45 @@ and dependence are two mechanisms worth investigating.
 
 # Section 1.4 — Foundational Principles of the Bayesian Paradigm
 
+## Does a different stopping rule change the posterior?
+
+Compare three successes in four fixed trials with stopping at the third success
+after one failure. Under the stopping rule, the final trial must be a success.
+The first experiment permits four arrangements and the second permits three.
+
+```{r s14-likelihood-principle}
+theta <- seq(.001,.999,length.out=200)
+fixed <- function(p) dbinom(3,4,p)
+stopped <- function(p) dnbinom(1,size=3,prob=p)
+evidence_fixed <- integrate(fixed,0,1)$value
+evidence_stopped <- integrate(stopped,0,1)$value
+stopifnot(max(abs(fixed(theta)/stopped(theta)-4/3))<1e-12,
+          max(abs(fixed(theta)/evidence_fixed-dbeta(theta,4,2)))<1e-12,
+          max(abs(stopped(theta)/evidence_stopped-dbeta(theta,4,2)))<1e-12)
+c(fixed_evidence=evidence_fixed, stopping_evidence=evidence_stopped,
+  posterior_mean=4/6)
+```
+
+A uniform prior yields Beta(4,2) in both cases. The experiment-specific
+multipliers cancel upon normalization.
+
+## Investigation — The stopping rule {#investigate-14}
+
+Replace the uniform prior by the same Beta prior in both experiments. Compare the posterior probability that the next trial succeeds. Now hold the success probability fixed and simulate each sampling plan many times. Compare the coverage of the same equal-tail credible interval procedure. Why does proportionality of the two likelihoods for the observed record leave this comparison open?
+
+# Preparation for Handout 1
+
+Return to this example after Section 2.1. The [admissions handout](homework-01.html) adds uncertainty about each department's admission probability.
+
+## Admissions and conditioning
+
 **Concept.** When groups have different mixes of departments, their overall
 rates weight the department-specific rates differently. The overall
 comparison can reverse the within-department comparisons.
 
-**Example.** Use the hypothetical admissions rates and department
-weights in the notes. Group 1 applies mostly to the department with
-the higher admissions rate.
+**Example.** In departments 1 and 2, the admission probabilities
+are $(0.8,0.4)$ for group 1 and $(0.9,0.5)$ for group 0. Their application
+shares are $(0.9,0.1)$ and $(0.1,0.9)$, respectively.
 
 Store rates and application weights in separate matrices, with groups
 as rows and departments as columns. Sum the weighted rates across
@@ -467,27 +548,6 @@ The reversal arises from different department weights. Neither calculation
 alone identifies a causal effect. **Extension:** standardize both groups
 to department weights `(0.5,0.5)` and interpret the resulting comparison.
 
-## Does a different stopping rule change the posterior?
-
-Compare three successes in four fixed trials with stopping at the third success
-after one failure. Under the stopping rule, the final trial must be a success.
-The first experiment permits four arrangements and the second permits three.
-
-```{r s14-likelihood-principle}
-theta <- seq(.001,.999,length.out=200)
-fixed <- function(p) dbinom(3,4,p)
-stopped <- function(p) dnbinom(1,size=3,prob=p)
-evidence_fixed <- integrate(fixed,0,1)$value
-evidence_stopped <- integrate(stopped,0,1)$value
-stopifnot(max(abs(fixed(theta)/stopped(theta)-4/3))<1e-12,
-          max(abs(fixed(theta)/evidence_fixed-dbeta(theta,4,2)))<1e-12,
-          max(abs(stopped(theta)/evidence_stopped-dbeta(theta,4,2)))<1e-12)
-c(fixed_evidence=evidence_fixed, stopping_evidence=evidence_stopped,
-  posterior_mean=4/6)
-```
-
-A uniform prior yields Beta(4,2) in both cases. The experiment-specific
-multipliers cancel upon normalization.
 
 ---
 

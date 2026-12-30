@@ -1,0 +1,256 @@
+---
+title: "Section 12 — Approximate Bayesian Computation"
+subtitle: "STA5001 R Computational Companion"
+author: "STA5001 Bayesian & Computational Statistics"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: show
+    code_download: true
+    self_contained: true
+    math_method: mathml
+---
+
+When a calculation disagrees with an exact answer, which change would help? We can simulate more records, require a closer match, or change the information we keep. Begin with two departures for which we can check the likelihood directly.
+
+```{r setup}
+set.seed(500112)
+knitr::opts_chunk$set(fig.width=7, fig.height=3.7, dpi=120)
+blue <- "#1f6681"
+orange <- "#b55b36"
+```
+
+# 12.1 Ordered departures {#investigate-121}
+
+A counter opens empty. Arrivals follow a Poisson process of rate $\lambda$ and service times are independent uniforms on $(1,2)$. The gaps in A are $(1.5,3)$ and those in B are $(3,1.5)$. Both records end at time 4.5. Which one could include a wait?
+
+**An exact comparison.** At fixed second arrival $a_2$, the feasible interval for the first arrival has length $1/2$ on $[2.5,3.5]$ for A. For B the length increases from zero to one on $[1,2]$ and stays at one up to $3.5$. Multiply the length by the joint arrival density and integrate. Service times have unit density on their support.
+
+```{r two-exact}
+lik <- function(rate) {
+  f <- function(a) rate^2 * exp(-rate*a)
+  c(A = integrate(function(a) f(a)/2, 2.5, 3.5)$value,
+    B = integrate(function(a) (a-1)*f(a), 1, 2)$value +
+        integrate(f, 2, 3.5)$value)
+}
+rates <- c(.2,.4,.6)
+L <- t(vapply(rates, lik, numeric(2)))
+round(cbind(rate=rates, L, ratio=L[,2]/L[,1]), 4)
+```
+
+**One bank for both observations.** Give the three rates equal prior mass. Estimate the posterior probability of the largest rate in two ways. First match the mean and fraction of gaps shorter than two with scales $0.5$ and $0.1$. Then match the two gaps in their original order, with scale $0.5$ for each. The same simulated morning can be examined under either rule.
+
+```{r two-bank}
+S <- 300000L
+rate <- sample(rates, S, replace=TRUE)
+a1 <- rexp(S,rate)
+a2 <- a1 + rexp(S,rate)
+y1 <- a1 + runif(S,1,2)
+y2 <- pmax(y1,a2) + runif(S,1,2) - y1
+distances <- list(
+  summary=sqrt((((y1+y2)/2-2.25)/.5)^2 +
+               ((((y1<2)+(y2<2))/2-.5)/.1)^2),
+  A=sqrt((y1-1.5)^2+(y2-3)^2)/.5,
+  B=sqrt((y1-3)^2+(y2-1.5)^2)/.5)
+compare <- function(e) {
+  t(vapply(distances,function(d) {
+    keep <- d <= e
+    p <- mean(rate[keep]==max(rates))
+    c(matches=sum(keep), probability=p, SE=sqrt(p*(1-p)/sum(keep)))
+  }, numeric(3)))
+}
+lapply(c(wide=.5,narrow=.125),function(e) round(compare(e),4))
+round(L[3,]/colSums(L),4)
+```
+
+**Investigation.** Pick an intermediate radius before running the comparison again. Give a Monte Carlo error bar for each estimate. Explain why the two summary estimates agree *exactly*, even at finite simulation size. If the ordered estimates differ, how would you distinguish tolerance bias from sampling variation? Repeat with independent banks. Treat the two estimates from any one bank as paired.
+
+# 12.2 A weekly risk limit {#investigate-122}
+
+The service can handle 27 requests next week. The risk limit is $0.05$. Under $H_0$ a daily count is Poisson and under $H_1$ it is negative binomial with size two. Both have mean $\lambda$. Use equal prior odds and a Gamma prior with shape two and rate one. All seven future days share one model and one rate.
+
+**Benchmark.** Let $T$ be the training total. Multiply its marginal mass by the conditional probability of the daily allocation to recover the evidence for the complete record. In each model the weekly tail depends on the training data through $T$ alone.
+
+```{r capacity}
+y <- c(0,0,1,1,1,2,2,2,3,4,5,7)
+n <- length(y)
+total <- sum(y)
+quad <- function(f) integrate(f,0,Inf,rel.tol=1e-10)$value
+joint1 <- function(x) dnbinom(total,size=2*n,mu=n*x)*dgamma(x,2,1)
+mass <- c(dnbinom(total,size=2,prob=1/(n+1)),quad(joint1))
+allocation <- c(dmultinom(y,prob=rep(1/n,n)),prod(y+1)/choose(total+2*n-1,2*n-1))
+weight <- function(m) m[2]/sum(m)
+w <- c(daily=weight(mass*allocation),total=weight(mass))
+tail.risk <- function(cap) {
+  s0 <- pnbinom(cap,size=total+2,prob=(n+1)/(n+8),lower.tail=FALSE)
+  s1 <- quad(function(x)
+    pnbinom(cap,size=14,mu=7*x,lower.tail=FALSE)*joint1(x))/mass[2]
+  c(Poisson=s0,NB=s1,s0+w*(s1-s0))
+}
+round(w,4)
+risk <- t(vapply(26:29,tail.risk,numeric(4)))
+rownames(risk) <- 26:29
+round(risk,6)
+```
+
+**How precise must a simulation be?** Draw a model, a rate and a training total. For every exact match to 28, we can simulate an overflow indicator or average its conditional probability given the model and rate. To recover the daily forecast, weight the *same* matches by the conditional allocation probability. For values $U_i$ and weights $W_i$, estimate the ratio's standard error from the sample standard deviation of $W_i(U_i-\widehat p)/\overline W$ divided by the square root of the number of matches.
+
+```{r capacity-simulation}
+capacity.run <- function(S,cap=27) {
+  model <- rbinom(S,1,.5)
+  x <- rgamma(S,2,1)
+  sim <- integer(S)
+  h <- model==1
+  sim[h] <- rnbinom(sum(h),size=2*n,mu=n*x[h])
+  sim[!h] <- rpois(sum(!h),n*x[!h])
+  j <- sim==total
+  h <- h[j]
+  x <- x[j]
+  prob <- ifelse(h,pnbinom(cap,size=14,mu=7*x,lower.tail=FALSE),
+                 ppois(cap,7*x,lower.tail=FALSE))
+  overflow <- rbinom(length(x),1,prob)
+  summarize <- function(u,a) {
+    p <- weighted.mean(u,a)
+    se <- sd(a*(u-p)/mean(a))/sqrt(length(u))
+    c(matches=length(u),risk=p,SE=se,upper=p+qnorm(.95)*se)
+  }
+  a <- allocation[1+h]
+  one <- rep(1,length(x))
+  rbind(total.draw=summarize(overflow,one),total.tail=summarize(prob,one),
+        daily.draw=summarize(overflow,a),daily.tail=summarize(prob,a))
+}
+set.seed(122)
+round(capacity.run(200000),6)
+```
+
+**Investigation.** For each record compare the distance from the benchmark risk to the limit with the estimated Monte Carlo standard error. The last column gives an approximate one-sided 95% upper bound for a single, prespecified capacity. Would you certify 27 on this run? Why should you decide which estimator to use before examining the bounds? Use the square-root rule to plan a fresh, fixed budget for the total-only calculation. Check the rule with independent runs. Which uncertainty survives even with unlimited simulations if only the total was saved?
+
+# 12.3 Validation mornings {#investigate-123}
+
+Now follow the first 40 departures. The service time is uniform on $(1,b)$, with independent priors $\lambda\sim U(.2,.6)$ and $b\sim U(2,4)$. We want the probability of overload, $\rho=\lambda(1+b)/2>1$. A long gap may reflect an empty queue. Decide which mornings you expect to have the highest overload probability before looking at the simulated truth.
+
+```{r mornings}
+morning <- function(rate,b) {
+  m <- length(rate)
+  arrival <- finish <- short <- numeric(m)
+  for (i in 1:40) {
+    arrival <- arrival + rexp(m,rate)
+    next.finish <- pmax(arrival,finish) + runif(m,1,b)
+    short <- short + (next.finish-finish<2)
+    finish <- next.finish
+  }
+  data.frame(avg=finish/40, frac=short/40, over=rate*(1+b)>2)
+}
+distance <- function(bank,avg,frac)
+  sqrt(((bank$avg-avg)/.5)^2 + ((bank$frac-frac)/.1)^2)
+set.seed(123)
+bank <- morning(runif(6000,.2,.6),runif(6000,2,4))
+k <- 100L
+cuts <- quantile(bank$avg,1:3/4)
+predict.over <- function(avg,frac) {
+  d <- distance(bank,avg,frac)
+  mean(bank$over[order(d)[seq_len(k)]])
+}
+```
+
+**A forecast that ignores the data.** As a control, report the same prior probability of overload every morning. Compare both rules with the event frequency among new mornings. We fix the neighbors, scales and groups before generating these observations.
+
+```{r held-out-mornings}
+set.seed(124)
+test <- morning(runif(2000,.2,.6),runif(2000,2,4))
+p <- mapply(predict.over,test$avg,test$frac)
+prior <- mean(bank$over)
+groups <- cut(test$avg,c(-Inf,cuts,Inf),labels=c("shortest","second","third","longest"))
+check <- function(i) {
+  err <- test$over[i]-p[i]
+  c(n=length(i),observed=mean(test$over[i]),constant=prior,
+    neighbors=mean(p[i]),gap=mean(err),SE=sd(err)/sqrt(length(i)))
+}
+round(rbind(pooled=check(seq_len(nrow(test))),
+            t(vapply(split(seq_len(nrow(test)),groups),check,numeric(6)))),3)
+```
+
+The standard errors condition on the reference bank. How would you include the variation due to constructing that bank? Which rule could pass a pooled check even if you shuffled all the recorded outcomes?
+
+**A fixed simulation budget.** Return to the morning in the lecture. Overload requires $\lambda>.4$. A proposal draws above $.4$ with probability $q$ and is uniform within each half of the prior range. The prior assigns probability $1/2$ to each half. Keep the same matching rule when changing $q$.
+
+```{r queue-budget}
+set.seed(5001)
+a <- cumsum(rexp(40,.4))
+u <- runif(40,1,3)
+gaps <- diff(c(0,cumsum(u)+cummax(a-c(0,cumsum(u)[-40]))))
+experiment <- function(q,S=5000) {
+  upper <- runif(S)<q
+  x <- morning(runif(S,.2,.4)+.2*upper,runif(S,2,4))
+  keep <- distance(x,mean(gaps),mean(gaps<2)) <= .5
+  w <- ifelse(upper,.5/q,.5/(1-q))*keep
+  c(matches=sum(keep),estimate=weighted.mean(x$over,w),
+    unweighted=mean(x$over[keep]))
+}
+set.seed(125)
+trial <- function(q) {
+  z <- replicate(80,experiment(q))
+  c(rowMeans(z),SD=sd(z["estimate",]))
+}
+round(rbind(prior=trial(.5),tilted=trial(.8)),4)
+```
+
+**Investigation.** Pick a third $q$ strictly between zero and one. Compare the variation across independent runs and the number of matches at the same simulator cost. Why might increasing the proportion of overloaded mornings hurt the estimate? Explain the result for the unweighted calculation. If you alter the matching rule on the basis of a validation plot, generate a fresh test set for the final comparison.
+
+# 12.4 The direction of time {#investigate-124}
+
+For the 45 autumn indices at Kilpisjärvi, a large positive difference of log indices represents rapid growth. The statistic
+\[
+ D(x)=\frac{\sum_t (x_{t+1}-x_t)^3}
+ {\{\sum_t(x_{t+1}-x_t)^2\}^{3/2}}
+\]
+gives more weight to large changes. It is unaffected by a shift or positive rescaling of the series. What happens when we play the record backwards?
+
+```{r reversal}
+vole <- read.csv("autumn.csv")
+x <- log(vole$popDensity)
+N <- length(x)
+signed <- function(x) sum(diff(x)^3)/sum(diff(x)^2)^1.5
+lags <- function(x) as.numeric(acf(x,lag.max=4,plot=FALSE)$acf)[-1]
+round(rbind(observed=c(lags(x),D=signed(x)),reversed=c(lags(rev(x)),D=signed(rev(x)))),3)
+```
+
+**A predictive check.** Use the uniform grid prior on period and persistence from the lecture. On each grid point simulate the same number of records. Retain the closest one percent by Euclidean distance between the four autocorrelations. For each retained point generate a *new* record. Why would computing $D$ on the records that achieved a match answer a different question?
+
+```{r replicate-voles}
+grid <- expand.grid(period=seq(2.5,7.5,.1),rho=seq(.2,.96,.04))
+lagmat <- abs(outer(seq_len(N),seq_len(N),"-"))
+simulate.grid <- function(i,m) {
+  R <- .9*grid$rho[i]^lagmat*cos(2*pi*lagmat/grid$period[i]) + .1*diag(N)
+  matrix(rnorm(m*N),m,N) %*% chol(R)
+}
+discrepancy <- function(M) {
+  M <- M-rowMeans(M)
+  A <- sapply(1:4,function(j)
+    rowSums(M[,1:(N-j),drop=FALSE]*M[,(j+1):N,drop=FALSE])/rowSums(M^2))
+  rowSums(sweep(A,2,lags(x),"-")^2)
+}
+set.seed(126)
+B <- 128
+d <- vapply(seq_len(nrow(grid)),function(i)
+  discrepancy(simulate.grid(i,B)),numeric(B))
+id <- rep(seq_len(nrow(grid)),each=B)
+selected <- id[order(d)[seq_len(floor(length(d)/100))]]
+repD <- vapply(selected,function(i) signed(drop(simulate.grid(i,1))),numeric(1))
+stopifnot(abs(signed(x)+signed(rev(x)))<1e-10)
+hist(repD,breaks=32,col="#cddfe7",border="white",main="",
+     xlim=range(repD,signed(x),-signed(x)),xlab="Signed change D",ylab="Replicated series")
+abline(v=c(signed(x),-signed(x)),col=c(orange,blue),lwd=2,lty=c(1,2))
+legend("topright",c("Observed","Reversed"),lty=c(1,2),col=c(orange,blue),lwd=2,bty="n")
+mean(abs(repD)>=abs(signed(x)))
+```
+
+**Investigation.** Explain why the reference distribution is symmetric at *each* grid point. Would conditioning on the entire record break that symmetry for a new replicate? Try another statistic based on increases and decreases. Interpret an extreme discrepancy as evidence about the model. What could you conclude if the observed value were ordinary?
+
+The file `autumn.csv` contains the autumn series from Matteo Fasiolo's [volesModel data](https://github.com/mfasiolo/volesModel/tree/master/data). The queue is the course adaptation of the M/G/1 example of Shestopaloff and Neal.
+
+```{r versions}
+c(R=R.version.string,BayesComp=as.character(packageVersion("BayesComp")))
+```

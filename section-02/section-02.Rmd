@@ -25,7 +25,7 @@ notes_figure <- function(file) {
 Work through the examples in order. Section numbers follow the STA5001
 lecture notes, which develop the models and algorithms used here. Open
 `section-02.Rmd` in RStudio and choose **Knit** to reproduce the outputs.
-From the repository root, run `R CMD INSTALL BayesComp` in a terminal to install the matching package and figures.
+Use `BayesComp::companion()` for the full index and `BayesComp::copy_companion(2)` for a working copy.
 
 # Section 2.1 — Bernoulli and Binomial Models with a Beta Prior
 
@@ -128,6 +128,29 @@ notes_figure("section12-coverage.png")
 Posterior probability and fixed-parameter coverage answer different
 questions. **Extension:** repeat this calculation under `Beta(2,8)` and
 verify the average using that prior, rather than a uniform average.
+
+## Investigation — Coverage near zero {#investigate-21}
+
+How close to zero can the true rate be before *every* interval misses
+it? Start from the eleven intervals above. Check both sides of each
+endpoint as well as the endpoint itself.
+
+```{r s21-boundary}
+s21_edges <- sort(unique(c(0, s21_lo, s21_hi, 1)))
+s21_inside <- (head(s21_edges,-1) + tail(s21_edges,-1))/2
+s21_grid <- sort(unique(c(seq(0,1,by=.001), s21_edges, s21_inside)))
+s21_curve <- vapply(s21_grid, s21_coverage, numeric(1))
+stopifnot(all(s21_curve >= 0), all(s21_curve <= 1 + 1e-12))
+```
+
+1. Plot the curve, enlarging the region $0<\theta<0.1$. Mark the
+   first positive lower endpoint. Explain the jump there using
+   the probability of a single count. Compare coverage at 0.1 and 0.5
+   with the values printed above.
+2. Check the prior average by integrating separately between consecutive
+   endpoints. Which average would be distorted by assigning equal
+   weight to all points of `s21_grid`? Explain why a fixed laboratory
+   rate can give poor coverage even when this check succeeds.
 
 ## Worked example — Posterior draws that repeat {#practice-02}
 
@@ -253,6 +276,29 @@ variation. **Extension:** convert all exposures to hours. The hourly rate
 is the daily rate divided by 24; multiply the Gamma rate hyperparameters
 by 24 and verify unchanged prediction for one physical day.
 
+## Investigation — Two future counts {#investigate-22}
+
+For two unit periods, compare one common $\operatorname{Gamma}(12,5)$
+rate with independent rates having the same shape and rate parameters.
+Keep the first future count identical in both experiments.
+
+```{r s22-two-periods}
+set.seed(2204)
+s22_n <- 50000L
+s22_lambda <- rgamma(s22_n, shape=12, rate=5)
+s22_first <- rpois(s22_n, s22_lambda)
+s22_second <- cbind(common=rpois(s22_n, s22_lambda),
+                    separate=rpois(s22_n, rgamma(s22_n, shape=12, rate=5)))
+stopifnot(nrow(s22_second)==length(s22_first), any(s22_first==5))
+```
+
+Compare the two marginal forecasts for the second count, its covariance
+with the first, and the variance of the total. Check the probability of
+two zeros against your calculation in the notes. Restrict the rows to
+those with first count five. Report each conditional mean and its
+Monte Carlo standard error using the number of retained rows. Which
+difference would remain with a much longer run?
+
 ## Worked example — Capacity and the next request count {#hw02-q3}
 
 *Fall 2026 · HW 2, Q3*
@@ -354,6 +400,25 @@ legend("topright", c("Posterior", "Prior"), col = c("#0072B2", "grey35"),
 The evidence needs the base-density terms as well as the normalizer
 ratio. **Extension:** update sequentially with `(0)` and then `(1,2)`;
 reverse the batches and verify the same final information coordinates.
+
+## Investigation — Combining batch posteriors {#investigate-23}
+
+Two analysts each start from the same prior. The first observes zero and
+the second observes one and two. Is agreement of the combined posterior
+mean with `s23_mn` a sufficient check?
+
+```{r s23-batches}
+s23_info <- function(x) c(k=length(x), km=sum(x))
+s23_base <- c(k=s23_k0, km=s23_k0*s23_m0)
+s23_left <- s23_base + s23_info(s23_x[1])
+s23_right <- s23_base + s23_info(s23_x[-1])
+stopifnot(sum(s23_x) == s23_info(s23_x)["km"])
+```
+
+Add the two posterior information vectors. Compare the implied mean and
+variance with the pooled update. Correct the combination and verify
+both coordinates. Change only the final observation from two to four.
+Which discrepancy was hidden in the first experiment, and why?
 
 ---
 

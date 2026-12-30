@@ -27,7 +27,7 @@ lecture notes, which develop the models and algorithms used here. Open
 `section-03.Rmd` in RStudio and choose **Knit** to reproduce the outputs.
 Section 3.3 also uses BayesComp for Rubin’s Eight Schools data and the
 shared Gaussian and quadrature calculations. The package also supplies
-figures from the lecture notes. From the repository root, run `R CMD INSTALL BayesComp` in a terminal.
+figures from the lecture notes. From the repository root, run `R CMD INSTALL .` in a terminal.
 
 # Section 3.1 — Univariate Gaussian Inference
 
@@ -119,6 +119,33 @@ notes_figure("section31-sleep-inference.png")
 hyperparameters fixed. Compare the change in `bn` and both probabilities.
 Treat the latter as a sensitivity calculation, not independent prior evidence
 learned before these same data were observed.
+
+## Investigation — A rare sign {#investigate-31}
+
+How many independent runs would report no nonpositive mean differences?
+Use the exact Student tail before examining the counts. Keep the full
+precision of the fitted posterior parameters.
+
+```{r s31-rare-signs}
+s31_p <- pt(-sleep_post$mn/sleep_mean_scale, df=sleep_df)
+s31_blocks <- matrix(seq_len(sleep_r), nrow=5000L)
+s31_counts <- apply(s31_blocks, 2, function(i)
+  colSums(!sleep_indicators[i,,drop=FALSE]))
+stopifnot(all(rowSums(s31_counts)==colSums(!sleep_indicators)))
+```
+
+1. Derive the count distribution for one run of length 5,000.
+   Compare the expected number of runs with a zero count among the
+   ten blocks with the observed number. What would change if you
+   obtained the rare probability from the rounded value 0.999?
+2. For both the population mean and the future response, compare
+   the block fractions with their analytic targets. Give absolute
+   and relative Monte Carlo standard errors for the two negative
+   tails. Use the analytic probabilities even when a count is zero.
+3. Permute `sleep_delta` against `sleep_sigma2`, then generate a
+   new response for each pair. Which sign probability must be
+   preserved exactly? Why can a check of the predictive variance
+   alone miss this change?
 
 # Worked example — Predicting one more observation {#practice-03}
 
@@ -352,6 +379,13 @@ its posterior mean is about 1.928: the adjustment goes toward the nearby
 signal, rather than toward the prior mean. A denoised mean need not itself
 be a plausible signal under a discrete prior.
 
+## Investigation — Posterior spread near a tie {#investigate-32}
+
+Use `tweedie_y` to find where the posterior variance exceeds the
+measurement variance. Compare this set with the region where
+`tweedie_curvature` is positive. How would both regions change under
+the normal prior with the same mean and variance?
+
 **Extension.** Replace the equal masses by probabilities 0.2 and 0.8.
 Derive the new log posterior odds and plot the resulting mean and variance.
 Locate the observation at which the two signals are equally probable.
@@ -465,6 +499,40 @@ legend("bottomright",c("Observed","Posterior mean"),pch=c(1,19),
        col=c("black","#0072B2"),bty="n")
 ```
 
+## Investigation — Scale integration {#investigate-33-grid}
+
+A fine grid can still omit part of the posterior. Predict which of
+$E(\tau\mid y)$ and $P(\theta_G>\theta_A\mid y)$ is more sensitive
+to the upper limit. Keep the inverse-gamma prior fixed.
+
+```{r s33-scale-check}
+s33_summary <- function(fit) {
+  stopifnot(abs(sum(fit$weights)-1)<1e-10)
+  c(mean_tau=sum(fit$tau*fit$weights), probability=prob_G_above_A(fit))
+}
+s33_z <- seq(log(.1), log(120), length.out=2001)
+s33_log_density <- function(t) {
+  school_means_log_likelihood(t,y,s2,0,400) + scale_prior(t)
+}
+s33_A <- data.frame(weight=g$weights, location=g$conditional$m_school[,1],
+                    variance=g$conditional$var[,1])
+```
+
+1. Start with `grid_fit(15,16)`. Reduce the spacing by a factor of
+   ten, then increase the upper endpoint to 120 at the new spacing.
+   Tabulate `s33_summary` and its difference from the fine reference
+   `s33_summary(g)`. Which refinement matters for each target?
+2. Evaluate `s33_log_density` at `exp(s33_z)`. Add the log Jacobian
+   you derived in the notes, subtract the maximum, exponentiate and
+   halve both endpoint weights. Normalize and check the mean of
+   $\tau$ against the original calculation. Verify that extending
+   the lower limit makes negligible difference.
+3. From `s33_A` calculate the average conditional variance and the
+   variance of the conditional mean. Check their sum using the
+   second moment. Compare with the variance from
+   `school_means_conditional(sum(g$tau*g$weights),y,s2,0,400)`.
+   Which part of the discrepancy is due to shifting the center?
+
 ## Simulate a joint comparison and three predictions
 
 Draw $\tau$ from the numerical CDF, then draw a single shared $\eta$ for all
@@ -497,8 +565,88 @@ Sampling variation increases the SD for a new study there to about 17.9.
 For an independent study in school A, its existing evidence reduces the SD
 to about 17.1.
 
-**Extension.** Refit using a half-normal prior with scale 10 for $\tau$. Compare the
-A and G intervals and their joint comparison with the inverse-gamma fit.
+## Investigation — School comparisons {#investigate-33-joint}
+
+Each row of `theta` is a draw of all eight effects. Predict which
+probabilities would survive each of the following two permutations.
+
+```{r s33-permutations}
+set.seed(33082)
+s33_events <- function(draws) {
+  cbind(U=draws[,1]-draws[,3]>5, V=draws[,7]-draws[,5]>5)
+}
+s33_uv <- s33_events(theta)
+s33_columns <- apply(theta, 2, sample)
+s33_shuffled <- cbind(U=s33_uv[,1], V=sample(s33_uv[,2]))
+stopifnot(max(abs(colMeans(theta)-colMeans(s33_columns))) < 1e-10,
+          all(colMeans(s33_uv)==colMeans(s33_shuffled)),
+          all(joint==(s33_uv[,1] & s33_uv[,2])))
+```
+
+1. Use `max.col` and `tabulate` to estimate all eight probabilities
+   of ranking first. Check their sum and compare their ordering with
+   that of the posterior means. Repeat after shuffling school columns.
+   Which change can be attributed to dependence alone?
+2. For the original events, the events recomputed from `s33_columns`
+   and the two columns of `s33_shuffled`, report both marginal
+   probabilities, their product and the joint probability. Which
+   permutation leaves both event frequencies unchanged?
+3. Is the original difference between the joint probability and the
+   product large relative to Monte Carlo error? Split the independent
+   rows into 50 equal batches. Compute the difference within each
+   batch and divide the standard deviation of these differences by
+   $\sqrt{50}$. Why must each pair of indicators stay together?
+4. Check the variances of `repeat_A`, `new_effect` and `repeat_new`
+   against the grid calculations. At fixed $\tau$, the center has
+   mean `g$conditional$m` and variance `g$conditional$v`. Integrate
+   both terms of total variance before adding sampling noise. Draw
+   another estimate sharing `new_effect` and check its covariance
+   with `repeat_new` against the result in the notes.
+
+## Investigation — Prior sensitivity {#investigate-33-prior}
+
+Would changing the prior on heterogeneity matter more for a repeat
+study in A or for a study in a new school? Use the same standard
+error of 15 SAT-Verbal points for both. Keep the prior on $\eta$
+and all eight observed estimates fixed.
+
+```{r s33-prior-check}
+s33_half <- function(t) log(2) + dnorm(t, mean=0, sd=10, log=TRUE)
+s33_alt <- school_means_grid(y,s2,0,400,log_prior=s33_half,
+                            upper=120,n_grid=24001L)
+s33_interval <- function(fit, location, variance) {
+  cdf <- function(q) sum(fit$weights*pnorm(q,location,sqrt(variance)))
+  vapply(c(.025,.975), function(p)
+    uniroot(function(q) cdf(q)-p, c(-500,500))$root, numeric(1))
+}
+stopifnot(is.finite(s33_half(0)), s33_alt$weights[1]>0,
+          max(abs(s33_interval(g,g$conditional$m_school[,1],
+                           g$conditional$var[,1])-intervals[,1])) < .001)
+```
+
+1. Compare the original $\tau^2\sim\operatorname{InvGam}(3,200)$
+   with $\tau\sim\operatorname{HalfNormal}(10)$. The latter density
+   is $2\phi(\tau/10)/10$ on the scale being integrated. Explain
+   why the first trapezoid uses its continuous limit at zero.
+   Check the grid spacing and upper endpoint before comparing fits.
+2. Make one table with the posterior median and central 95% interval
+   for $\tau$, the effect intervals in A and G, and
+   $P(\theta_G>\theta_A\mid y)$. At zero the two effects coincide.
+   For a continuous posterior on $\tau$, use the right-hand limit
+   $1/2$ of the conditional comparison probability at this grid
+   endpoint. Adapt `prob_G_above_A` accordingly.
+3. Using `s33_interval`, add 95% predictive intervals for a repeat
+   estimate in A and an estimate in a new school. Supply the
+   conditional mean and variance at every grid point, including
+   the same sampling variance in both forecasts. Explain the
+   change in width in terms of the uncertainties shared by schools.
+   Why would independent draws from the separate school marginals
+   fail to recover the comparison in part 2?
+
+**Further practice.** Repeat with $\tau^2\sim\operatorname{InvGam}(3,b_0)$
+for $b_0=50$ and $800$, with prior mean variances 25 and 400. Replace
+both occurrences of 200 in `scale_prior` and retain the Jacobian
+$2\tau$. Which conclusions persist over this wider range of priors?
 
 # Worked example — Partial pooling within and across groups {#worked-gaussian-groups}
 
@@ -841,6 +989,25 @@ marginal variances. **Extension:** replace the off-diagonal covariance by zero
 while holding both variances fixed. Compare ellipse orientation and the
 variance of the difference between coordinates.
 
+## Investigation — Reversing the correlation {#investigate-34}
+
+Keep the original draws `y`. Reverse the sign of the covariance only
+in the ellipse used to assess them.
+
+```{r s34-sign}
+s34_reverse <- diag(c(1,-1))
+s34_wrong <- s34_reverse %*% Sigma %*% s34_reverse
+s34_dist <- mahalanobis(y, mu, s34_wrong)
+stopifnot(all(diag(s34_wrong)==diag(Sigma)),
+          max(abs(mahalanobis(y,mu,Sigma)-d2)) < 1e-10)
+```
+
+Compare the two 95% ellipse coverages on the same draws. Give a
+standard error for the difference using the paired indicators. Check
+the variances of the sum and difference of the standardized coordinates.
+For which contrast would the incorrect covariance give an interval
+that is too narrow? Relate your answer to the two directions in the notes.
+
 # Section 3.5 — Gaussian Covariance Models and Conjugacy
 
 **Concept.** The normal–inverse-Wishart update uses centered scatter and a
@@ -1004,6 +1171,38 @@ x^n)$ when generating means. Matching a covariance matrix does not establish
 that the joint posterior or its tail probabilities have been reproduced.
 
 
+## Investigation — Joint simulation {#investigate-35-joint}
+
+Can a sampler pass all three covariance checks and still lose the
+dependence between the mean and covariance? Use the same covariance
+draws throughout. Shuffle the rows of the mean matrix as whole vectors.
+
+```{r s35-conditional-check}
+set.seed(3508)
+s35_V <- contrast_variance
+s35_D <- contrast_draw - (mn[1]-mn[2])
+s35_perm <- sample.int(r)
+s35_bins <- cut(s35_V, quantile(s35_V, seq(0,1,by=.2)),
+                include.lowest=TRUE)
+s35_check <- data.frame(bin=s35_bins, V=s35_V, paired=s35_D^2,
+                        permuted=s35_D[s35_perm]^2)
+stopifnot(!anyNA(s35_bins), all(table(s35_bins)==r/5),
+          max(abs(cov(mu_draws[s35_perm,])-cov(mu_draws)))<1e-10)
+```
+
+1. Form predictive draws for the shuffled pairs by adding
+   `predictive - mu_draws` to `mu_draws[s35_perm,]`. Explain why
+   the noise must stay paired with its covariance. Compare the three
+   unconditional covariance summaries with their analytic targets.
+2. Use `aggregate(. ~ bin, s35_check, mean)` to compare the mean of
+   $V$ with each mean squared contrast in the five bins. Which
+   conditional expectation does each column estimate? Quantify the
+   uncertainty of the paired discrepancy using the within-bin
+   standard error of $D^2-V$.
+3. Repeat with means drawn using the fixed covariance
+   `Sigma_mean/kn`. Which of the two incorrect procedures still
+   preserves the full marginal law of the mean?
+
 ## Bivariate LKJ calibration
 
 **Concept.** In two dimensions the LKJ shape controls prior
@@ -1029,6 +1228,23 @@ These calculations are specific to $p=2$. Uniformity over a larger space of
 correlation matrices does not make each marginal correlation uniform.
 **Extension:** select a shape $h_0$ so that $P(|\rho|>0.8)=0.1$ by solving
 `2*pbeta(.1,h0,h0)-.1=0` with `uniroot` on `[1,2]`.
+
+## Investigation — LKJ calibration {#investigate-35-lkj}
+
+At the original cutoff 0.8, which of shapes 1 and 2 keeps the tail
+probability at most 0.1? Suppose correlations above 0.6 in absolute
+value are already surprising. Retain the same probability bound.
+
+```{r s35-lkj-check}
+s35_tail <- function(h, cutoff) 2*pbeta((1-cutoff)/2, h, h)
+stopifnot(max(abs(s35_tail(lkj_shapes,.8)-lkj_tails)) < 1e-12)
+```
+
+Bracket the new shape on $[1,20]$ and use `uniroot` to find the value
+giving equality. Check it with independent transformed Beta draws.
+Report the simulated proportion and its standard error. Keeping both
+scale priors fixed, explain how this change affects the chance of a
+very small conditional variance for either standardized contrast.
 
 # Worked example — Updating a covariance matrix from summaries {#worked-gaussian-covariance}
 

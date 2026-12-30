@@ -1,0 +1,624 @@
+---
+title: "Section 5 — Bayesian Model Uncertainty"
+subtitle: "STA5001 R Computational Companion"
+author: "STA5001 Bayesian & Computational Statistics"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: show
+    code_download: true
+    self_contained: true
+    math_method: mathml
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = TRUE, message = FALSE,
+                      fig.width = 7, fig.height = 4, digits = 4)
+notes_figure <- function(file) {
+  knitr::include_graphics(system.file("figures", file, package = "BayesComp",
+                                      mustWork = TRUE))
+}
+```
+
+Work through the examples in order. Section numbers follow the STA5001
+lecture notes, which develop the models and algorithms used here. Open
+`section-05.Rmd` in RStudio and choose **Knit** to reproduce the outputs.
+Use `BayesComp::companion()` for the full index and `BayesComp::copy_companion(5)` for a working copy.
+
+# Section 5.1 — Relative support and absolute fit
+
+The slides compare two fixed Gaussian means, 0 and 1, for six independent unit-variance observations. With equal model probabilities, how can one model win overwhelmingly while predicting the observations poorly?
+
+```{r relative-support, fig.cap="Each curve gives the sampling density of the six-observation mean under one candidate. The line marks the observed mean."}
+observed <- seq(2, 4, by = .4)
+n_obs <- length(observed)
+means <- c(0, 1)
+log_evidence <- vapply(means, function(m) sum(dnorm(observed, m, 1, log = TRUE)), numeric(1))
+relative_support <- plogis(diff(log_evidence))
+se_mean <- 1 / sqrt(n_obs)
+absolute_tail <- 2 * pnorm(-abs(mean(observed) - 1) / se_mean)
+print(c(model1_probability = relative_support, model1_two_sided_tail = absolute_tail))
+z <- seq(-1.5, 3.5, length.out = 401)
+matplot(z, sapply(means, function(m) dnorm(z, m, se_mean)),
+        type = "l", lwd = 2, col = c("#266380","#A64C28"),
+        xlab = "Sample mean", ylab = "Sampling density")
+abline(v = mean(observed), lty = 3)
+legend("topleft", c("Mean 0","Mean 1"), lty = 1:2,
+       col = c("#266380","#A64C28"), bty = "n")
+```
+
+The posterior odds compare the two proposed sampling laws. Even under the winning model the observed mean lies 4.90 standard errors above its expectation.
+
+### Investigation — An omitted candidate {#investigate-51}
+
+Suppose an earlier calibration study had specified a third candidate
+with mean 3 and the same unit variance. Give all three equal prior
+mass. Extend `means` and recompute normalized log weights, the odds
+of the original pair and the two-sided tail area for the new
+candidate. Which comparison would require a different interpretation
+if you had chosen the third mean after seeing these six observations?
+
+# Section 5.2 — Evidence and prior sensitivity
+
+**Concept.** A Bayes factor compares the probabilities or densities that two models
+assign to the data after averaging over their parameters. Multiplying
+prior odds by the Bayes factor gives posterior odds.
+
+**Example.** After two heads, compare a fair coin with an alternative
+that gives the head probability a uniform Beta prior. Then use the
+lecture notes' standardized normal offset $z=2$ to see how increasing
+the prior scale changes the evidence for a nonzero offset.
+
+Subtract log marginal likelihoods to form the Bayes factor. For the
+normal example, use marginal variance $1+s_0^2$ under the alternative
+and compare its evidence with its conditional posterior mean.
+
+```{r section5-evidence}
+y_binary <- c(1, 1)
+n_binary <- length(y_binary)
+a0 <- b0 <- 1
+log_m0 <- -n_binary * log(2)
+log_m1 <- lbeta(a0 + sum(y_binary), b0 + n_binary - sum(y_binary)) -
+  lbeta(a0, b0)
+bf10 <- exp(log_m1 - log_m0)
+prior_odds <- 1 / 3
+posterior_m1 <- bf10 * prior_odds / (1 + bf10 * prior_odds)
+stopifnot(abs(bf10 - 4/3) < 1e-12,
+          abs(posterior_m1 - 4/13) < 1e-12)
+c(Bayes_factor=bf10, posterior_alternative=posterior_m1)
+s0 <- c(1, 10, 100)
+z <- 2
+normal_bf <- exp(-.5 * log1p(s0^2) + z^2 * s0^2 / (2 * (1+s0^2)))
+data.frame(s0, posterior_mean=z*s0^2/(1+s0^2),
+           Bayes_factor=normal_bf, model_probability=normal_bf/(1+normal_bf))
+```
+
+```{r s52-lecture-evidence, echo=FALSE, out.width="100%", fig.cap="Lecture notes, Section 5.2. The panels compare conditional estimation with model evidence."}
+notes_figure("section52-evidence-sensitivity.png")
+```
+
+The two broad priors give almost the same conditional mean estimate, but
+very different evidence. As an extension, change the observed value to
+zero and explain the direction of every Bayes factor.
+
+## Investigation — Prior mass near the data {#investigate-52}
+
+In the [taste study](#hw06-q1), keep the 60 choices in 100 trials fixed. As the concentration of the symmetric Beta prior tends to zero, predict what happens to the posterior mean under the alternative and to its Bayes factor against a fair choice. Check both on a logarithmic grid. Which part of the evidence calculation would be lost if you kept only the prior kernel?
+
+## Twelve days of demand and one weekly capacity decision {#demand-evidence-example}
+
+<span id="twelve-days-of-demand-and-one-weekly-capacity-decision"></span>The slides use 12 artificial daily totals with equal exposure. Both models put a Gamma(2,1) shape–rate prior on the mean. The second model allows overdispersion through a negative-binomial sampling law with size 2. Integrate the same mean parameter separately under each likelihood. For a future week, all seven days share a single rate.
+
+```{r demand-evidence, fig.cap="Weekly overload probabilities at each capacity. The horizontal line marks the 5% design target."}
+daily <- c(0,0,1,1,1,2,2,2,3,4,5,7)
+lambda <- seq(.0005, 18, by = .001)
+log_kernel <- function(hetero) {
+  log_prior <- dgamma(lambda, shape = 2, rate = 1, log = TRUE)
+  for (v in daily)
+    log_prior <- log_prior + if (hetero) dnbinom(v, size = 2, mu = lambda, log = TRUE) else
+      dpois(v, lambda, log = TRUE)
+  log_prior
+}
+lp <- sapply(c(FALSE, TRUE), log_kernel)
+log_m <- apply(lp, 2, function(v) max(v) + log(sum(exp(v-max(v))) * .001))
+mass <- apply(lp, 2, function(v) {w <- exp(v-max(v)); w/sum(w)})
+model_w <- exp(log_m - max(log_m)); model_w <- model_w / sum(model_w)
+capacity <- 12:40
+weekly <- t(vapply(capacity, function(k) c(
+  sum(mass[,1] * ppois(k, 7*lambda, lower.tail=FALSE)),
+  sum(mass[,2] * pnbinom(k, size=14, mu=7*lambda, lower.tail=FALSE))), numeric(2)))
+risk <- drop(weekly %*% model_w)
+colnames(weekly) <- c("Poisson", "Negative binomial")
+print(c(BF = exp(diff(log_m)), weekly_capacity = min(capacity[risk <= .05])))
+stopifnot(abs(exp(diff(log_m)) - 3.7831) < .001, min(capacity[risk <= .05]) == 29)
+matplot(capacity,cbind(weekly,risk),type="l",lwd=2,lty=1:3,
+        col=c("grey45","#A64C28","#266380"),xlab="Weekly capacity",ylab="P(total > capacity)")
+abline(h=.05,lty=3)
+legend("topright",c(colnames(weekly),"Model average"),lty=1:3,
+       col=c("grey45","#A64C28","#266380"),bty="n")
+```
+
+The model-averaged 95th percentile is 29 units. Integrating each model's weekly distribution before averaging preserves the dependence induced by the common rate.
+
+# Section 5.3 — Prior probabilities over model sizes
+
+**Concept.** Model size aggregates prior probabilities over every subset of a
+given size. The number of subsets therefore matters when translating
+between priors on models and priors on model size.
+
+**Example.** For two candidate predictors, compare fixed independent
+inclusion with probability $1/2$ to a shared inclusion probability
+drawn from a uniform Beta distribution.
+
+Enumerate the four subsets, integrate each model probability using a
+beta-function ratio, then sum the model probabilities by size.
+
+```{r section5-prior-sizes}
+gamma_small <- as.matrix(expand.grid(gamma1=0:1, gamma2=0:1))
+size_small <- rowSums(gamma_small)
+prior_fixed <- rep(1/4, 4)
+a0 <- b0 <- 1
+prior_mixed <- exp(lbeta(a0 + size_small, b0 + 2 - size_small) - lbeta(a0,b0))
+stopifnot(abs(sum(prior_mixed)-1) < 1e-12)
+data.frame(gamma_small, size=size_small, prior_fixed, prior_mixed)
+sapply(0:2, function(s) sum(prior_mixed[size_small==s]))
+```
+
+For 20 predictors, compute the total probability of each size by
+multiplying single-model probability by the number of models of that size.
+The third prior puts more mass on smaller models.
+
+```{r s53-twenty-predictors}
+size <- 0:20
+size_mass <- cbind(
+  equal_models = dbinom(size, 20, .5),
+  equal_sizes = rep(1 / 21, 21),
+  sparse = exp(lchoose(20, size) + lbeta(1 + size, 40 - size) - lbeta(1, 20))
+)
+stopifnot(all(abs(colSums(size_mass) - 1) < 1e-12))
+rbind(empty = size_mass[1, ], size_10 = size_mass[11, ],
+      expected_size = drop(crossprod(size, size_mass)))
+```
+
+```{r s53-lecture-size, echo=FALSE, out.width="100%", fig.cap="Lecture notes, Section 5.3. The left panel shows aggregate size probabilities and the right shows per-model probabilities."}
+notes_figure("section53-size-priors.png")
+```
+
+The mixed prior gives probabilities $(1/3,1/6,1/6,1/3)$ to the four
+models.
+
+### Investigation — Dependence among inclusions {#investigate-53}
+
+Try a beta prior with $(a_0,b_0)=(1,2)$ and compare its expected
+size with the fixed-inclusion prior having the same mean inclusion rate.
+Compare the probabilities of including both predictors or neither
+one. In [Handout 05](homework-05.html), keep the four process-model
+evidences fixed while changing the prior. Which rankings change?
+
+# Section 5.4 — Exact enumeration and predictive uncertainty
+
+**Concept.** When the model space is small enough to enumerate, normalize the
+evidence-weighted prior probabilities directly. Model averaging then
+uses those posterior weights to mix whole predictive distributions.
+
+**Example.** Use the five artificial observations in the notes. The
+two predictors are centered, and all variables are dimensionless.
+The four models include every predictor subset and always an intercept.
+Use $g_0=5$, equal model priors, and the shared nuisance prior
+$p(\alpha,\sigma^2)\propto1/\sigma^2$ with the same constant in every
+model. The computed evidences are ratios against the intercept-only model.
+
+Compute the explained sum of squares for each subset, then transform its
+fraction of the total into a Bayes factor. Normalize on the log scale,
+sum weights for models that include each predictor, and average the
+predictive variances at $(0,0)$, where the component means coincide.
+
+```{r section5-enumeration}
+dat5 <- data.frame(x1=c(-2,-1,0,1,2), x2=c(2,-1,-2,-1,2),
+                   y=c(-1,0,1,1,4))
+dat5
+x5 <- as.matrix(dat5[c('x1','x2')])
+yc5 <- dat5$y - mean(dat5$y)
+n5 <- nrow(dat5)
+g0 <- 5
+gamma5 <- as.matrix(expand.grid(gamma1=0:1,gamma2=0:1))
+size5 <- rowSums(gamma5)
+r2_5 <- apply(gamma5, 1, function(included) {
+  if (!any(included)) return(0)
+  xs <- x5[, included==1, drop=FALSE]
+  beta_hat <- solve(crossprod(xs),crossprod(xs,yc5))
+  sum((xs %*% beta_hat)^2)/sum(yc5^2)
+})
+log_bf5 <- (n5-1-size5)/2*log1p(g0) -
+  (n5-1)/2*log1p(g0*(1-r2_5))
+normalize_log <- function(log_weights) {
+  w <- exp(log_weights-max(log_weights))
+  w/sum(w)
+}
+w5 <- normalize_log(log_bf5 + log(rep(.25,4)))
+pip5 <- drop(crossprod(w5,gamma5))
+q5 <- sum(yc5^2)*(1-g0*r2_5/(1+g0))
+# At centered predictors (0,0), all predictive means are the sample mean.
+# Integrating sigma^2 gives t_(n-1), with finite variance for n>3.
+a_n5 <- (n5-1)/2
+b_n5 <- q5/2
+v5 <- (1+1/n5)*b_n5/(a_n5-1)
+bma_variance5 <- sum(w5*v5)
+data.frame(gamma5, R2=r2_5, BF=exp(log_bf5), posterior_weight=w5,
+           predictive_variance=v5)
+c(PIP1=pip5[1], PIP2=pip5[2], mean=mean(dat5$y), variance=bma_variance5)
+# Independent checks: sum of probabilities, projection decomposition,
+# normalization invariance, and direct marginal-likelihood integration.
+stopifnot(abs(sum(w5)-1)<1e-12,
+          abs(r2_5[4]-r2_5[2]-r2_5[3])<1e-12,
+          max(abs(normalize_log(log_bf5-10000)-w5))<1e-10)
+int5 <- vapply(seq_along(q5),function(j) {
+  integrate(function(variance) (1+g0)^(-size5[j]/2) *
+    variance^(-a_n5-1)*exp(-q5[j]/(2*variance)),
+    0,Inf,rel.tol=1e-9)$value
+},numeric(1))
+stopifnot(max(abs(int5/int5[1]-exp(log_bf5)))<1e-7)
+# Check the predictive variance against the t distribution's moments.
+t_scale2 <- (1+1/n5)*q5/(n5-1)
+stopifnot(max(abs(t_scale2*(n5-1)/(n5-3)-v5))<1e-12)
+```
+
+The full model explains more variation, but the first-predictor-only
+model has higher posterior probability. At the centered prediction point,
+model means agree while their predictive variances differ. The mixture
+retains uncertainty even though the between-model mean term is zero.
+
+Reweight the same likelihoods using an inclusion probability of 1/4.
+Evaluate the four Student predictive densities on a common grid,
+then plot the mixture for each model prior.
+
+```{r section5-sensitivity}
+omega <- .25
+prior_sparse <- omega^size5*(1-omega)^(2-size5)
+w_sparse <- normalize_log(log_bf5 + log(prior_sparse))
+data.frame(gamma5, prior_sparse, posterior_weight=w_sparse)
+c(PIP1=sum(w_sparse*gamma5[,1]), PIP2=sum(w_sparse*gamma5[,2]),
+  predictive_variance=sum(w_sparse*v5))
+y_future <- seq(-8,10,length.out=501)
+dens5 <- sapply(seq_along(w5),function(j)
+  dt((y_future-mean(dat5$y))/sqrt(t_scale2[j]),df=n5-1)/sqrt(t_scale2[j]))
+plot(y_future,drop(dens5 %*% w5),type='l',lwd=2,col='#0072B2',
+     xlab='Future response at centered predictors',ylab='Predictive density')
+lines(y_future,drop(dens5 %*% w_sparse),lwd=2,lty=2,col='#D55E00')
+legend('topright',c('Equal model priors','Inclusion probability 1/4'),
+       col=c('#0072B2','#D55E00'),lty=c(1,2),lwd=2,bty='n')
+```
+
+As an extension, vary $g_0$ over $1,5,25$ and recompute both model
+weights and within-model predictive variances. Changing only the weights
+would miss the scale's effect on the conditional predictions.
+
+## Investigation — Weekly capacity {#investigate-54}
+
+Return to the [daily-demand calculation](#demand-evidence-example)
+in Section 5.2. Retain the two integrated forecasts, varying only the
+posterior probability $w$ of negative binomial demand.
+
+```{r weekly-capacity-start}
+mix_tail <- function(w) drop(weekly %*% c(1-w, w))
+w_grid <- sort(unique(c(seq(0, 1, .005), model_w[2])))
+stopifnot(max(abs(mix_tail(model_w[2]) - risk)) < 1e-12,
+          min(capacity) < 25, max(capacity) > 30)
+```
+
+1. At each weight find the smallest integer capacity with risk at
+   most 5%. Check the adjacent smaller capacity. Plot the resulting
+   step function and mark the fitted weight and the MAP switch.
+2. Locate each jump exactly by solving the tail equation at a fixed
+   capacity. Compare the first jump with the value obtained from the
+   rounded lecture table. How many changes in the decision would a
+   MAP forecast miss?
+3. At the fitted weight use the same within-model and between-model
+   variance decomposition as in [Handout 05](homework-05.html).
+   Which component disappears when the model is selected?
+
+## Predict timber volume for a standing black cherry tree
+
+Fit the two models from the slides to the 31 trees in `datasets::trees`. Despite the column name `Girth`, the recorded measurement is trunk **diameter** in inches. The new tree has diameter 12 inches and height 80 feet. Both models include an intercept, use $g=n$, and receive equal prior probability.
+
+```{r timber-forecast, fig.cap="Predictive survival functions for timber volume. The vertical line marks 30 cubic feet."}
+timber <- datasets::trees
+new_tree <- c(Girth = 12, Height = 80)
+timber_fit <- function(cols) {
+  X <- scale(as.matrix(timber[,cols,drop=FALSE]),center=TRUE,scale=FALSE)
+  z <- unname(new_tree[cols] - attr(X,"scaled:center"))
+  y <- timber$Volume; n <- length(y); h <- n/(1+n)
+  gram <- crossprod(X)
+  b <- solve(gram,crossprod(X,y-mean(y)))
+  r2 <- sum((X %*% b)^2)/sum((y-mean(y))^2)
+  c(log_bf = -ncol(X)/2*log1p(n) - (n-1)/2*log1p(-h*r2),
+    location = mean(y) + h*sum(z*b),
+    scale = sqrt(var(y)*(1-h*r2)*(1+1/n+h*sum(z*solve(gram,z)))))
+}
+fit <- rbind(D=timber_fit("Girth"), DH=timber_fit(c("Girth","Height")))
+w <- exp(fit[,1]-max(fit[,1])); w <- w/sum(w)
+thresholds <- seq(10,45,by=.25)
+tails <- sapply(1:2,function(j) pt((thresholds-fit[j,2])/fit[j,3],30,lower.tail=FALSE))
+mix_tail <- drop(tails %*% w)
+print(cbind(fit,weight=w,p_above_30=tails[thresholds==30,]))
+stopifnot(abs(mix_tail[thresholds==30]-.1681)<.0002)
+matplot(thresholds,cbind(tails,mix_tail),type="l",lty=1:3,lwd=2,
+        col=c("grey45","#A64C28","#266380"),xlab="Volume threshold (cubic feet)",
+        ylab="Predictive exceedance probability")
+abline(v=30,lty=3)
+legend("topright",c("Diameter","Diameter and height","Model average"),lty=1:3,
+       col=c("grey45","#A64C28","#266380"),bty="n")
+```
+
+### Sensitivity to the slope-prior scale
+
+The lecture obtains the leading BIC penalty by expanding the integrated likelihood. Compare this approximation with exact $g=n$ evidence for the same timber candidates. Then average conditional Bayes factors under a proper hyperprior with uniform shrinkage $h=g/(1+g)$. This gives $p(g)=(1+g)^{-2}$ on $g>0$.
+
+```{r timber-priors}
+candidates <- list(D=lm(Volume~Girth,trees),DH=lm(Volume~Girth+Height,trees))
+evidence <- t(vapply(candidates,function(mod) {
+  R2 <- summary(mod)$r.squared; n <- nobs(mod); k <- length(coef(mod))-1
+  logbf <- function(h) (k/2)*log1p(-h) - ((n-1)/2)*log1p(-h*R2)
+  # Shift the integrand so very large log Bayes factors remain numerically stable.
+  peak <- optimize(logbf,c(0,1),maximum=TRUE)$objective
+  mixed <- peak + log(integrate(function(h) exp(logbf(h)-peak),0,1)$value)
+  c(fixed=logbf(n/(n+1)),hyper_g=mixed,BIC=-BIC(mod)/2)
+},numeric(3)))
+# Each column uses its own common intercept-only or additive reference constant.
+print(rbind(log_odds_DH_over_D=evidence[2,]-evidence[1,],
+            prob_DH=plogis(evidence[2,]-evidence[1,])))
+```
+
+The BIC calculation uses only the maximized likelihood and dimension penalty. Fixed and averaged $g$ calculations also incorporate prior scale.
+
+The two probabilities of exceeding 30 cubic feet differ by about seven percentage points. Their posterior-weighted average gives a chance of about one in six.
+
+# Worked example — When does prior scale change the preferred model? {#practice-05}
+
+## Do customers prefer the new recipe? {#hw06-q1}
+
+*Fall 2026 · HW 6, Q1*
+
+In a simulated blinded taste study, 100 independently recruited consumers
+try two recipes in randomized order. Of these, 60 choose the new recipe.
+Extend the fair-coin comparison in Section 5.2 to distinguish evidence for
+a difference from evidence for its direction.
+
+Let $T\mid\theta\sim\operatorname{Bin}(100,\theta)$ count new-recipe
+choices. Give the models equal prior probability. Under $M_0$,
+$\theta=1/2$. Under $M_1$, $\theta\sim\operatorname{Beta}(a,a)$ with
+$a=\kappa/2$ for a fixed $\kappa>0$. This alternative allows either recipe
+to be preferred.
+
+```{r hw06-taste-inputs}
+hw6_choices <- c(new = 60L, original = 40L)
+hw6_kappa <- c(20, 2, 0.2, 0.02)
+hw6_theta <- seq(0, 1, length.out = 1001)
+stopifnot(sum(hw6_choices) == 100, all(hw6_kappa > 0))
+```
+
+### Evidence for a difference and its direction
+
+The null gives $m_0(60)=\binom{100}{60}2^{-100}$. Multiplying the
+binomial likelihood by the alternative prior and integrating gives
+$$
+m_1(60)=\binom{100}{60}\frac{B(60+a,40+a)}{B(a,a)}.
+$$
+Both count probabilities sum over the same orderings, so the binomial
+coefficient cancels in $\mathrm{BF}_{10}=m_1(60)/m_0(60)$. Equal prior
+odds give $w=\Pr(M_1\mid T=60)=\mathrm{BF}_{10}/(1+\mathrm{BF}_{10})$.
+Conditional on $M_1$ the posterior is $\operatorname{Beta}(A,B)$, with
+$A=60+a$, $B=40+a$. Only the part above $1/2$ favors the new recipe.
+
+```{r hw06-taste-evidence}
+hw6_a <- hw6_kappa / 2
+hw6_A <- hw6_choices[["new"]] + hw6_a
+hw6_B <- hw6_choices[["original"]] + hw6_a
+hw6_logbf <- 100 * log(2) + lbeta(hw6_A, hw6_B) - lbeta(hw6_a, hw6_a)
+hw6_w <- plogis(hw6_logbf)
+hw6_pref <- hw6_w * pbeta(.5, hw6_A, hw6_B, lower.tail = FALSE)
+hw6_mu <- hw6_A / (hw6_A + hw6_B)
+hw6_v <- hw6_mu * (1 - hw6_mu) / (hw6_A + hw6_B + 1)
+knitr::kable(data.frame(kappa = hw6_kappa, prior_SD = .5 / sqrt(hw6_kappa + 1),
+                        BF10 = exp(hw6_logbf), w = hw6_w,
+                        favored = ifelse(hw6_w > .5, "M1", "M0"),
+                        mean_M1 = hw6_mu, SD_M1 = sqrt(hw6_v),
+                        Pr_new_better = hw6_pref), digits = 4)
+```
+
+At $\kappa=20$, the probability of a difference is 0.686 and the
+probability of a preference for the new recipe is 0.663. As
+$\kappa\downarrow0$, the alternative spends more prior mass near 0 and
+1, where a 60–40 split is implausible. Since $B(a,a)\sim4/\kappa$ and
+$B(A,B)\to B(60,40)$, the Bayes factor tends to zero. Conditional on the
+alternative, the posterior mean $(60+a)/(100+2a)$ still tends to 0.60.
+
+### Prediction with a point mass
+
+The full posterior is $(1-w)\delta_{1/2}+w\operatorname{Beta}(A,B)$.
+Let $\mu$ and $v$ be the conditional beta mean and variance. Averaging
+the two conditional means and then applying total variance gives
+$$
+E(\theta\mid T)=\tfrac12+w(\mu-\tfrac12),\qquad
+\operatorname{Var}(\theta\mid T)=wv+w(1-w)(\mu-\tfrac12)^2.
+$$
+The first variance term averages the within-model variances. The second
+is the variance of the two possible conditional means. For one further
+conditionally independent choice,
+$\Pr(Y_{\mathrm{new}}=1\mid T)=E\{\Pr(Y_{\mathrm{new}}=1\mid\theta,T)\mid T\}
+=E(\theta\mid T)$.
+
+```{r hw06-taste-mixture, fig.cap="The two curves have areas equal to their model probabilities. Each label gives the separate probability mass at one half."}
+hw6_keep <- c(1, 4)
+hw6_within <- hw6_w * hw6_v
+hw6_between <- hw6_w * (1 - hw6_w) * (hw6_mu - .5)^2
+hw6_predictions <- data.frame(
+  kappa = hw6_kappa, mean_and_prediction = .5 + hw6_w * (hw6_mu - .5),
+  within = hw6_within, between = hw6_between,
+  variance = hw6_within + hw6_between,
+  selected_prediction = ifelse(hw6_w > .5, hw6_mu, .5))
+knitr::kable(hw6_predictions[hw6_keep, ], digits = 6, row.names = FALSE)
+hw6_density <- function(x, j) hw6_w[j] * dbeta(x, hw6_A[j], hw6_B[j])
+hw6_mass <- sapply(hw6_keep, function(j) integrate(hw6_density, 0, 1, j = j,
+                                                   rel.tol = 1e-10)$value)
+stopifnot(max(abs(hw6_mass - hw6_w[hw6_keep])) < 1e-8)
+hw6_curves <- sapply(hw6_keep, function(j) hw6_density(hw6_theta, j))
+matplot(hw6_theta, hw6_curves, type = "l", lwd = 2, lty = 1:2,
+        col = c("#266380", "#A64C28"), xlab = "New-recipe choice probability",
+        ylab = "Continuous posterior density")
+abline(v = .5, lty = 3, col = "grey50")
+legend("topleft", sprintf("kappa = %g, mass at 0.5 = %.3f",
+       hw6_kappa[hw6_keep], 1 - hw6_w[hw6_keep]),
+       col = c("#266380", "#A64C28"), lwd = 2, lty = 1:2, bty = "n", cex = .82)
+```
+
+At $\kappa=20$ selecting $M_1$ predicts 0.583 versus the model average
+0.557. At $\kappa=0.02$ selecting $M_0$ predicts exactly 0.50 while
+averaging gives 0.502. The small second curve carries about 1.86% of
+the posterior probability. [Section 13](../section-12/section-12.html#taste-laplace)
+checks how closely Laplace integration recovers these model odds.
+
+## Which plant variables help explain ammonia loss? {#hw06-q2}
+
+*Fall 2026 · HW 6, Q2*
+
+Extend the four-model enumeration in Section 5.4 to all subsets of three
+predictors. Use all 21 days in Brownlee's
+[ammonia-plant data](https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/stackloss.html).
+The response is ten times the percentage of incoming ammonia that escapes
+unabsorbed. The predictors record plant operation rate, cooling-water
+temperature and acid concentration (ten times the acid percentage minus
+500). Center the predictors in their recorded units. Use no interactions.
+
+```{r hw06-plant-design}
+hw6_plant <- datasets::stackloss
+hw6_y <- hw6_plant$stack.loss
+hw6_yc <- hw6_y - mean(hw6_y)
+hw6_X <- scale(as.matrix(hw6_plant[, 1:3]), center = TRUE, scale = FALSE)
+hw6_n <- length(hw6_y)
+hw6_g <- c(1, hw6_n, hw6_n^2)
+stopifnot(hw6_n == 21, !anyNA(hw6_plant), qr(hw6_X)$rank == 3,
+          max(abs(colMeans(hw6_X))) < 1e-12)
+```
+
+For $\gamma\in\{0,1\}^3$, let $X_\gamma$ contain the columns of $X$
+with $\gamma_j=1$ and write $S_\gamma=\sum_j\gamma_j$.
+Give each model prior probability $1/8$ and use
+the same prior $p(\alpha,\sigma^2)\propto1/\sigma^2$ for intercept and
+variance throughout. The common constant cancels in Bayes factors. Use
+$$
+Y\mid\alpha,\beta_\gamma,\sigma^2,M_\gamma
+\sim N_n(\alpha\mathbf 1+X_\gamma\beta_\gamma,\sigma^2 I_n),
+$$
+$$
+\beta_\gamma\mid\sigma^2,M_\gamma
+\sim N_{S_\gamma}\left(0,g\sigma^2(X_\gamma^\top X_\gamma)^{-1}\right).
+$$
+Omit the slope block in the intercept-only model $M_0$.
+
+For a nonempty subset let $\widehat\beta_\gamma$ be the least-squares
+slope vector for $y_c=y-\bar y\mathbf 1$ on $X_\gamma$. Write
+$R_\gamma^2=\|X_\gamma\widehat\beta_\gamma\|^2/(y_c^\top y_c)$ and
+$c=g/(1+g)$. The posterior slope mean is $c\widehat\beta_\gamma$ and
+$$
+\ell_\gamma=\log\mathrm{BF}_{\gamma,0}
+=-\frac{S_\gamma}{2}\log(1+g)-\frac{n-1}{2}\log(1-cR_\gamma^2).
+$$
+Set $S_0=R_0^2=\ell_0=0$.
+
+### Exact evidence and a BIC comparison
+
+Centering removes the intercept from the slope equations. In a nonempty
+model the prior adds $X_\gamma^\top X_\gamma/g$ to the data precision
+in units of $1/\sigma^2$, giving the factor $c$ in the posterior mean.
+Integrating the slopes contributes $(1+g)^{-S_\gamma/2}$, while the
+residual quadratic becomes $y_c^\top y_c(1-cR_\gamma^2)$. Integrating
+the variance on $n-1$ centered dimensions gives the second log term
+above. The same eight projections work for every $g$.
+
+```{r hw06-plant-subsets}
+hw6_models <- as.matrix(expand.grid(Air = 0:1, Water = 0:1, Acid = 0:1))
+hw6_size <- rowSums(hw6_models)
+hw6_names <- apply(hw6_models, 1, function(row) {
+  if (!any(row == 1)) return("Intercept only")
+  paste(names(row)[row == 1], collapse = " + ")
+})
+# Each row stores three slope positions, including zeros for omitted variables.
+hw6_ols <- t(apply(hw6_models, 1, function(row) {
+  keep <- row == 1
+  b <- numeric(3)
+  if (any(keep)) b[keep] <- qr.solve(hw6_X[, keep, drop = FALSE], hw6_yc)
+  b
+}))
+hw6_r2 <- colSums((hw6_X %*% t(hw6_ols))^2) / sum(hw6_yc^2)
+hw6_compare <- function(g) {
+  shrink <- g / (1 + g)
+  log_bf <- -hw6_size / 2 * log1p(g) - (hw6_n - 1) / 2 * log1p(-shrink * hw6_r2)
+  weight <- normalize_log(log_bf)
+  stopifnot(exp(log_bf[1]) == 1, abs(sum(weight) - 1) < 1e-12)
+  list(log_bf = log_bf, weight = weight, mean = shrink * hw6_ols,
+       inclusion = drop(weight %*% hw6_models), best = which.max(weight))
+}
+hw6_base <- hw6_compare(hw6_n)
+hw6_sse <- sum(hw6_yc^2) * (1 - hw6_r2)
+hw6_bic <- hw6_n * log(hw6_sse / hw6_n) + (hw6_size + 2) * log(hw6_n)
+hw6_diff <- hw6_bic - hw6_bic[1]
+hw6_bic_w <- normalize_log(-hw6_diff / 2)
+knitr::kable(data.frame(model = hw6_names, R2 = round(hw6_r2, 4),
+                        log_BF = round(hw6_base$log_bf, 4),
+                        posterior = signif(hw6_base$weight, 4),
+                        delta_BIC = round(hw6_diff, 4), BIC_weight = signif(hw6_bic_w, 4)),
+             digits = 14, row.names = FALSE)
+```
+
+BIC uses the **unshrunk** residual sum of squares $y_c^\top y_c(1-R_\gamma^2)$
+and counts the intercept and variance along with the slopes. Equal model
+priors let us normalize $\exp(-\Delta_{\mathrm{BIC}}/2)$ directly.
+Air flow and water temperature win together under both calculations.
+Their exact weight at $g=21$ is 0.690, compared with 0.709 from BIC.
+At 21 observations the model-dependent terms omitted from the leading
+BIC approximation can still change the weights.
+
+### Selecting a subset and averaging its alternatives
+
+For each predictor, average its inclusion indicator and its posterior
+slope mean across the same eight models. The selected fit has a zero
+slope wherever it omits a variable.
+
+```{r hw06-plant-inclusion, fig.cap="Each line tracks one predictor across the three prior scales. The horizontal axis is logarithmic."}
+knitr::kable(data.frame(predictor = colnames(hw6_X),
+                        inclusion = hw6_base$inclusion,
+                        averaged = drop(hw6_base$weight %*% hw6_base$mean),
+                        selected = hw6_base$mean[hw6_base$best, ]),
+             digits = 4, row.names = FALSE)
+hw6_by_g <- lapply(hw6_g, hw6_compare)
+hw6_pip <- t(vapply(hw6_by_g, function(fit) fit$inclusion, numeric(3)))
+hw6_best <- vapply(hw6_by_g, function(fit) fit$best, integer(1))
+knitr::kable(data.frame(g = hw6_g, winner = hw6_names[hw6_best],
+                        weight = sapply(hw6_by_g, function(fit) max(fit$weight))),
+             digits = 4)
+hw6_colors <- c("#266380", "#A64C28", "#00815A")
+matplot(hw6_g, hw6_pip, type = "b", log = "x", xaxt = "n", ylim = c(0, 1),
+        xlab = "Prior scale g", ylab = "Inclusion probability", lwd = 2,
+        col = hw6_colors, pch = c(16, 17, 15), lty = 1:3)
+axis(1, at = hw6_g)
+legend("right", colnames(hw6_X), lty = 1:3, col = hw6_colors,
+       pch = c(16, 17, 15), bty = "n")
+```
+
+The winning subset stays fixed, yet the acid inclusion probability falls
+from 0.425 to 0.073. At $g=n$ the selected fit excludes acid while the
+model average retains a contribution from its 23% inclusion probability.
+These are associations in the observed operating conditions. Increasing
+$g$ weakens slope shrinkage within each model and increases the evidence
+penalty per added slope, $\log(1+g)/2$. As in the taste study, the
+evidence can move substantially even when the leading fit changes little.
+
+---
+
+[Worked example index](../practice.html) ·
+[Separate handout — Model averaging for process loss](homework-05.html)
+
+R `r getRversion()` · BayesComp `r utils::packageVersion('BayesComp')`

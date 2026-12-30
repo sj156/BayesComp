@@ -1,0 +1,885 @@
+---
+title: "Section 4 — Gaussian Linear Regression"
+subtitle: "STA5001 R Computational Companion"
+author: "STA5001 Bayesian & Computational Statistics"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: show
+    code_download: true
+    self_contained: true
+    math_method: mathml
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = TRUE, message = FALSE,
+                      fig.width = 7, fig.height = 4, digits = 4)
+notes_figure <- function(file) {
+  knitr::include_graphics(system.file("figures", file, package = "BayesComp",
+                                      mustWork = TRUE))
+}
+```
+
+Work through the examples in order. Section numbers follow the STA5001
+lecture notes, which develop the models and algorithms used here. Open
+`section-04.Rmd` in RStudio and choose **Knit** to reproduce the outputs.
+Use `BayesComp::companion()` for the full index and `BayesComp::copy_companion(4)` for a working copy.
+
+# Section 4.1 — Gaussian Linear Model Geometry
+
+**Concept.** Least squares projects the response onto the span of the design
+columns. The residual is perpendicular to that span.
+
+**Example.** Fit an intercept and a slope for `z = (-1,0,1)` and
+`y = (0,1,3)` in arbitrary response units.
+
+Make the intercept and slope columns, solve for the coefficients with
+QR, then check the residual's inner products with the design columns.
+
+```{r regression-geometry}
+z_small <- c(-1, 0, 1)
+y_small <- c(0, 1, 3)
+x_small <- cbind(intercept=1, z=z_small)
+beta_hat <- drop(qr.solve(x_small, y_small))
+residual <- drop(y_small - x_small %*% beta_hat)
+sse <- sum(residual^2)
+stopifnot(max(abs(beta_hat-c(4/3,3/2))) < 1e-12,
+          max(abs(crossprod(x_small, residual))) < 1e-12,
+          abs(sse-1/6) < 1e-12)
+cbind(z=z_small, y=y_small, fitted=drop(x_small %*% beta_hat), residual)
+c(SSE=sse, residual_df=nrow(x_small)-ncol(x_small))
+par(mfrow=c(1,2), mar=c(4,4,2,1), cex=1)
+plot(z_small, y_small, pch=19, xlab="Predictor", ylab="Response",
+     main="Least-squares projection")
+abline(beta_hat, col="#0072B2", lwd=2)
+segments(z_small, y_small, z_small, x_small %*% beta_hat,
+         col="#D55E00", lwd=2)
+plot(z_small, residual, pch=19, ylim=c(-.4,.4),
+     xlab="Predictor", ylab="Residual", main="Orthogonal residuals")
+abline(h=0, lty=2)
+par(mfrow=c(1,1))
+```
+
+There is only one residual degree of freedom. Three rows do not mean three
+independent pieces of information about noise after two coefficients are fitted.
+**Extension:** duplicate the slope column. Verify that rank falls short of the
+number of coefficients, while the fitted response vector remains unique.
+
+## Which runs separate model size from training tokens?
+
+The slides follow 35 released RedPajama checkpoints. For each record we have
+model size, training tokens, and C4 validation loss. Fit to the 32 checkpoints
+below one billion parameters. Reserve all three larger runs for prediction.
+Rows are checkpoint summaries; comparison conditions on this observed design.
+
+```{r s41-scaling-design, fig.cap="The 32 training checkpoints. Colors and symbols identify model size. Each checkpoint reports loss on the C4 validation data."}
+scaling <- read.csv(system.file("extdata","scaling_runs.csv",
+                               package="BayesComp",mustWork=TRUE))
+training <- subset(scaling,params < 1e9)
+holdout <- subset(scaling,params >= 1e9)
+stopifnot(nrow(training)==32, nrow(holdout)==3, all(table(training$params)==8))
+centers <- colMeans(log2(training[c("params","tokens")]))
+make_design <- function(data) {
+  u <- log2(data$params) - centers[["params"]]
+  v <- log2(data$tokens) - centers[["tokens"]]
+  cbind(intercept=1,size=u,tokens=v,curvature=(u+v)^2)
+}
+design4 <- make_design(training)
+design3 <- design4[,1:3]
+loss <- log(training$loss)
+group <- as.integer(factor(training$params))
+colors <- c("#0072B2","#D55E00","#009E73","#882255")
+symbols <- c(16,17,15,18)
+plot(training$tokens/1e9, loss, log="x", pch=symbols[group],col=colors[group],
+     xlab="Training tokens (billions)", ylab="Log validation loss")
+for (j in sort(unique(group))) {
+  z <- which(group==j)
+  z <- z[order(training$tokens[z])]
+  lines(training$tokens[z]/1e9, loss[z], col=colors[j])
+}
+legend("topright",legend=paste(round(sort(unique(training$params))/1e6),"M parameters"),
+       col=colors,pch=symbols,bty="n",cex=.8)
+```
+
+Within each size group, tokens vary across eight checkpoints. The two centered
+log-base-two predictors encode parameter and token doublings separately.
+Gadre et al.'s released run records supply the 35 rows (revision
+`a003c4913793ac2ae7ef87b28ecb562955d026d5`). The response uses natural log loss.
+
+# Section 4.2 — Conjugate Regression Inference
+
+**Concept.** A Gaussian coefficient prior scaled by the unknown residual variance
+gives a conjugate update. Drawing the variance first lets the coefficient
+draw inherit its uncertainty.
+
+**Example.** Reuse the three-point dataset from Section 4.1 and put an
+independent-coefficient prior on the intercept and slope conditional on
+the variance. Estimate the probability that the intercept exceeds the slope.
+
+Add prior and sample precisions in `reg_fit`, then compute the updated
+inverse-gamma scale from two nonnegative squared terms. `reg_draw` draws the
+variance first and uses the Cholesky factor for the conditional coefficients. These small examples use
+matrix solves; large or ill-conditioned problems should use suitable factorizations.
+
+```{r regression-functions}
+reg_fit <- function(x, y, m0, v0, d0, s0) {
+  stopifnot(nrow(x)==length(y), ncol(x)==length(m0), d0>0, s0>0)
+  chol(v0)                         # verifies positive definiteness
+  p0 <- solve(v0)
+  vn <- solve(p0 + crossprod(x))
+  mn <- drop(vn %*% (p0 %*% m0 + crossprod(x, y)))
+  sn <- s0 + sum((y-x %*% mn)^2) +
+    drop(crossprod(mn-m0, p0 %*% (mn-m0)))
+  sn_check <- s0 + sum(y^2) + drop(crossprod(m0,p0 %*% m0)) -
+    drop(crossprod(mn,solve(vn,mn)))
+  stopifnot(abs(sn-sn_check) < 1e-8)
+  list(x=x, mn=mn, vn=vn, dn=d0+length(y), sn=sn)
+}
+reg_draw <- function(fit, r) {
+  sigma2 <- 1/rgamma(r, shape=fit$dn/2, rate=fit$sn/2)
+  # R's chol is upper triangular; row-normal draws multiply on the right.
+  beta <- matrix(rnorm(r*length(fit$mn)), nrow=r) %*% chol(fit$vn)
+  beta <- sweep(sweep(beta,1,sqrt(sigma2),"*"),2,fit$mn,"+")
+  list(beta=beta, sigma2=sigma2)
+}
+small_fit <- reg_fit(x_small,y_small,c(0,0),diag(2),4,2)
+stopifnot(max(abs(small_fit$mn-c(1,1))) < 1e-12,
+          max(abs(small_fit$vn-diag(c(1/4,1/3)))) < 1e-12,
+          small_fit$dn==7, abs(small_fit$sn-5) < 1e-12)
+small_fit[c("mn","vn","dn","sn")]
+set.seed(4102)
+small_draw <- reg_draw(small_fit,20000)
+difference <- small_draw$beta[,1]-small_draw$beta[,2]
+p_hat <- mean(difference>0)
+c(estimate=p_hat, exact=.5, MCSE=sqrt(p_hat*(1-p_hat)/length(difference)))
+stopifnot(abs(p_hat-.5) < 5*sqrt(.25/length(difference)))
+```
+
+The posterior mean of the residual variance is one. The reference analysis of
+the same data is proper but has an infinite variance mean, because its
+inverse-gamma shape is only one half. This is a model choice, not simulation error.
+
+**Example.** For the 50 stopping distances in `datasets::cars`, estimate how
+much mean stopping distance increases from 15 to 25 mph.
+
+Center speed at 15 mph and scale it in units of 10 mph. Under this coding,
+the linear slope is the mean difference of interest. Use its Student
+posterior to get an interval and the probability that it exceeds 30 feet.
+
+```{r cars-conjugate-update}
+cars_data <- datasets::cars
+stopifnot(nrow(cars_data)==50, !anyNA(cars_data),
+          identical(range(cars_data$speed),c(4,25)))
+z_cars <- (cars_data$speed-15)/10
+y_cars <- cars_data$dist
+x_linear <- cbind(1,z_cars)
+x_quadratic <- cbind(1,z_cars,z_cars^2)
+fit_linear <- reg_fit(x_linear,y_cars,c(40,30),diag(c(4,4)),6,900)
+fit_quadratic <- reg_fit(x_quadratic,y_cars,c(40,30,0),diag(c(4,4,1)),6,900)
+fit_linear[c("mn","vn","dn","sn")]
+slope_scale <- sqrt(fit_linear$sn/fit_linear$dn*fit_linear$vn[2,2])
+c(mean=fit_linear$mn[2],
+  lower=fit_linear$mn[2]+qt(.025,fit_linear$dn)*slope_scale,
+  upper=fit_linear$mn[2]+qt(.975,fit_linear$dn)*slope_scale,
+  probability_above_30=pt((fit_linear$mn[2]-30)/slope_scale,fit_linear$dn))
+stopifnot(max(abs(fit_linear$mn-c(41.407,39.158))) < .001,
+          abs(fit_linear$sn-12275.36)<.01)
+```
+
+```{r cars-lecture-update, echo=FALSE, out.width="100%", fig.cap="Lecture notes, Section 4.2. The arrow spans the posterior mean distances at 15 and 25 mph."}
+notes_figure("section42-cars-update.png")
+```
+
+## What is the loss ratio after doubling tokens at fixed size?
+
+Use the same normal–inverse-gamma update as for stopping distance. Here the
+intercept prior center is $\log(3.4)$; slope centers are zero. Conditional
+prior covariance is $\sigma^2\operatorname{diag}(100,4,4)$ and
+$\sigma^2\sim\operatorname{InvGam}(6/2,0.01/2)$. The linear model implies
+that the ratio of conditional median losses is $\exp(\beta_{\mathrm{tokens}})$.
+
+```{r s42-scaling-posterior, fig.cap="Posterior for the ratio of median validation losses after a token doubling at fixed parameter count. The dotted lines are 95% interval endpoints."}
+scaling_prior <- c(log(3.4),0,0)
+base_fit <- reg_fit(design3,loss,scaling_prior,diag(c(100,4,4)),6,.01)
+curved_fit <- reg_fit(design4,loss,c(scaling_prior,0),diag(c(100,4,4,1/16)),6,.01)
+contrast_law <- function(fit,a,extra=0) {
+  c(center=sum(a*fit$mn),
+    scale=sqrt(fit$sn/fit$dn*(drop(crossprod(a,fit$vn%*%a))+extra)),
+    df=fit$dn)
+}
+contrast_quantiles <- function(law) {
+  unname(law["center"] + law["scale"]*qt(c(.025,.5,.975),law["df"]))
+}
+token_law <- contrast_law(base_fit,c(0,0,1))
+ratio <- exp(contrast_quantiles(token_law))
+stopifnot(max(abs(ratio-c(.9546,.9602,.9658)))<.0001)
+set.seed(44012)
+simulated_ratios <- exp(reg_draw(base_fit,20000)$beta[,3])
+hist(simulated_ratios,breaks=36,probability=TRUE,border="white",col="grey80",
+     xlab="Median-loss ratio",main="Doubling the tokens")
+curve(dt((log(x)-token_law["center"])/token_law["scale"], token_law["df"]) /
+        (x*token_law["scale"]),add=TRUE,col="#0072B2",lwd=2)
+abline(v=ratio[c(1,3)],lty=3,lwd=2)
+knitr::kable(data.frame(lower=ratio[1],median=ratio[2],upper=ratio[3]),digits=4)
+```
+
+At fixed model size the posterior median ratio is 0.9602, a roughly 4% reduction.
+This is a comparison under the fitted linear mean model over the training design.
+
+## Investigation — Aliasing and paired draws {#investigate-42}
+
+**An unobserved direction.** The five responses are $0,1,2,3,4$ at a
+single design row $(1,1)$. Work in coordinates
+$(\eta,\delta)=(\beta_1+\beta_2,\beta_1-\beta_2)$. The next design
+uses these coordinates. The conditional prior covariance is
+$\sigma^2\operatorname{diag}(2,k)$ and $\sigma^2\sim IG(2,1)$.
+
+```{r regression-alias-start}
+alias_fit <- function(k) reg_fit(cbind(rep(1, 5), rep(0, 5)), 0:4,
+                                 c(0, 0), diag(c(2, k)), 4, 2)
+alias_fits <- lapply(c(.5, 2, 8), alias_fit)
+stopifnot(qr(alias_fits[[1]]$x)$rank == 1)
+```
+
+Plot posterior medians and central 95% intervals against $k$ for each
+coordinate. Use `contrast_law` and `contrast_quantiles`. Check the
+width ratios predicted in Section 4.2 and explain what would fail with
+the reference prior.
+
+**A shared variance.** Use the separate five-observation posterior
+from the paired-draw exercise in Section 4.2. Its two coefficients
+have zero covariance. Will independent permutations preserve the
+tails of their difference?
+
+```{r regression-pair-start}
+set.seed(4202)
+pair_fit <- list(mn = c(1, 1), vn = diag(c(1/6, 1/11)), dn = 9, sn = 5)
+paired_beta <- reg_draw(pair_fit, 10000)$beta
+pair_law <- contrast_law(pair_fit, c(1, -1))
+```
+
+Permute each column independently. In common bins and on common axes
+plot the difference before and after permutation with the same exact
+Student density. Compare the covariance of the two squared deviations
+from 1 with the value you derived. Which check is more informative
+than a comparison of the two sample variances alone?
+
+# Section 4.3 — Regression Priors and Shrinkage
+
+**Concept.** A spherical coefficient prior shrinks weak design directions more
+strongly. A g-prior uses the design geometry and retains the same
+fraction in each direction.
+
+**Example.** Start with design information 100 and 1 in two directions.
+Then look at what the coefficient prior implies for mean stopping distance.
+
+Compute data-retention factors in the two directions. Refit after
+recoding speed and transforming its prior to check that predicted means
+and their covariance are invariant to a consistent change of units.
+
+```{r regression-shrinkage}
+eigenvalues <- c(100,1)
+h0 <- 1; g0 <- 4
+cbind(design_information=eigenvalues,
+      ridge=eigenvalues/(eigenvalues+h0^(-2)),
+      g_prior=rep(g0/(g0+1),2))
+# Transforming both design and prior preserves the fitted distribution.
+x_recoded <- x_linear %*% diag(c(1,100))
+h_inv <- diag(c(1,.01))
+fit_recoded <- reg_fit(x_recoded,y_cars,
+                      drop(h_inv %*% c(40,30)),
+                      h_inv %*% diag(c(4,4)) %*% h_inv,6,900)
+stopifnot(max(abs(x_recoded %*% fit_recoded$mn -
+                 x_linear %*% fit_linear$mn)) < 1e-10,
+          max(abs(x_recoded %*% fit_recoded$vn %*% t(x_recoded) -
+                  x_linear %*% fit_linear$vn %*% t(x_linear))) < 1e-10)
+```
+
+For the stopping-distance data, compare the initial covariance multiplier
+of four with one quarter. Keep the prior center and variance prior fixed.
+
+```{r cars-prior-sensitivity}
+fit_tighter <- reg_fit(x_linear, y_cars, c(40, 30), diag(c(.25, .25)),
+                      d0 = 6, s0 = 900)
+slope_interval <- function(fit) {
+  scale <- sqrt(fit$sn / fit$dn * fit$vn[2, 2])
+  fit$mn[2] + scale * qt(c(.025, .5, .975), fit$dn)
+}
+intervals <- rbind(original = slope_interval(fit_linear),
+                   tighter = slope_interval(fit_tighter))
+colnames(intervals) <- c("2.5%", "Median", "97.5%")
+intervals
+```
+
+```{r cars-lecture-prior, echo=FALSE, out.width="100%", fig.cap="Lecture notes, Section 4.3. Prior mean curves and marginal slope posteriors under the two prior scales."}
+notes_figure("section43-cars-prior.png")
+```
+
+The prior permits negative mean distances at some speeds. Diffuseness is not a
+substitute for plausible predictions.
+
+### Investigation — Slope uncertainty {#investigate-43}
+
+Start with the broad stopping-distance prior. Multiply the conditional
+slope variance by four while keeping the intercept prior fixed. Use
+`reg_fit` and `contrast_law` to compare posterior slope intervals and
+compute the prior probabilities of a negative mean distance at 5 and
+15 mph. Which speed isolates the intercept? Repeat in meters with
+coherently transformed priors and check the two probabilities again.
+
+## What happens along a narrow training design?
+
+Retain the eight runs at about 20 or 40 tokens per parameter. A change along
+the observed size–token direction estimates the sum of the slopes. A change
+at fixed parameter-times-token compute compares their difference. Calculate
+both intervals under the three priors in the slides.
+
+```{r s43-scaling-contrasts, fig.cap="Posterior slope contrasts on the eight-run design. The difference is much more sensitive to the prior."}
+ratio_log <- log2(training$tokens/training$params)
+narrow <- abs(ratio_log-log2(20))<.02 | abs(ratio_log-log2(40))<.02
+Z <- scale(design3[narrow,2:3],center=TRUE,scale=FALSE)
+info <- crossprod(Z)
+Vg <- diag(c(100,1,1)); Vg[-1,-1] <- 4*solve(info)
+prior_choices <- list(Broad=diag(c(100,4,4)), Tight=diag(c(100,.25,.25)), g=Vg)
+narrow_fits <- lapply(prior_choices, function(V)
+  reg_fit(cbind(1,Z),loss[narrow],scaling_prior,V,6,.01))
+stopifnot(sum(narrow)==8,
+          max(abs(eigen(info,symmetric=TRUE)$values-c(60.881,.983)))<.001)
+contrast_intervals <- lapply(c(1,-1), function(sign)
+  vapply(narrow_fits, function(fit)
+    contrast_quantiles(contrast_law(fit,c(0,sign,1))), numeric(3)))
+common_limits <- range(0,unlist(contrast_intervals))
+par(mfrow=c(1,2),mar=c(4,5,3,1))
+for (j in seq_along(contrast_intervals)) {
+  intervals <- contrast_intervals[[j]]
+  plot(intervals[2,],1:3,xlim=common_limits,yaxt="n",ylab="",
+       xlab="Log loss contrast",pch=19,col="#0072B2",
+       main=c("Sum of slopes","Token minus size slope")[j])
+  axis(2, at=1:3,labels=names(narrow_fits),las=1)
+  segments(intervals[1,],1:3,intervals[3,],1:3,col="#0072B2",lwd=2)
+  abline(v=0,lty=3)
+}
+```
+
+# Worked example — What can living area tell us about house prices? {#practice-04}
+
+The RedPajama analysis held the design fixed. With the Ames housing data
+we can do two different experiments at one design. First generate new
+sets of prices under known error laws. Then fix the actual prices and
+study uncertainty about the living-area coefficient.
+
+## How much does the error law matter for residual variation? {#hw05-q1}
+
+*Fall 2026 · HW 5, Q1*
+
+The [Ames Housing data](https://cran.r-project.org/package=AmesHousing)
+(De Cock, 2011) include 442 single-family sales in 2008 with sale condition
+`Normal` and above-ground living area at most 4,000 square feet. The
+package supplies these rows. Prices are in US dollars and both areas are in
+square feet. Use natural logarithms.
+
+```{r hw05-ames-design}
+hw5_sales <- read.csv(system.file("extdata", "ames_sales.csv",
+                                  package = "BayesComp", mustWork = TRUE))
+hw5_x <- with(hw5_sales, cbind(intercept = 1,
+                              log_area = log(Gr.Liv.Area / 1500),
+                              age_decades = (Yr.Sold - Year.Built) / 10,
+                              log_lot = log(Lot.Area / 10000)))
+hw5_y <- log(hw5_sales$SalePrice / 100000)
+hw5_n <- nrow(hw5_x)
+hw5_p <- ncol(hw5_x)
+stopifnot(hw5_n == 442, hw5_p == 4, all(is.finite(c(hw5_x, hw5_y))),
+          qr(hw5_x)$rank == hw5_p)
+hw5_B <- 2000L
+hw5_seeds <- c(gaussian = 5101L, uniform = 5102L)
+```
+
+Write $Y=X\beta+\varepsilon$ with $p=4$ coefficients including the
+intercept $\beta_0$. The living-area coefficient $\beta_1$ is entry **2**
+in R. Let $Q=(X^\top X)^{-1}$, $\widehat\beta=QX^\top Y$ and
+$\mathrm{SSE}=\|Y-X\widehat\beta\|^2$.
+
+```{r hw05-sale-patterns, fig.height=5.7, fig.cap="Each dot is one 2008 sale. The diagonal names the variables in the corresponding row and column."}
+hw5_pairs <- cbind(log_price = hw5_y, hw5_x[, -1])
+pairs(hw5_pairs, labels = c("Log price", "Log living area", "Age (decades)", "Log lot area"),
+      pch = 16, cex = .55, col = adjustcolor("#266380", .45))
+hw5_qr <- qr(hw5_x)
+hw5_Q <- solve(crossprod(hw5_x))
+hw5_b <- qr.coef(hw5_qr, hw5_y)
+hw5_df <- hw5_n - hw5_p
+hw5_s2 <- sum(qr.resid(hw5_qr, hw5_y)^2) / hw5_df
+c(price_area = cor(hw5_y, hw5_x[, 2]), area_lot = cor(hw5_x[, 2], hw5_x[, 4]),
+  largest_shortfall = min(qr.resid(hw5_qr, hw5_y)) / sqrt(hw5_s2))
+```
+
+Log price rises with log living area (correlation 0.78). Larger homes
+also tend to sit on larger lots (correlation 0.39 between the log areas).
+One sale falls over six residual SDs below its fitted log price, a reason
+to check the Gaussian tail assumption.
+
+### What do the two variance denominators estimate?
+
+Put $H=XQX^\top$ and $P=I-H$. Since $PX=0$ and $P^\top P=P$,
+$\mathrm{SSE}=\varepsilon^\top P\varepsilon$. Independent mean-zero
+errors of common variance $\sigma^2$ have
+$E(\varepsilon\varepsilon^\top)=\sigma^2 I$. Taking the trace gives
+$E(\mathrm{SSE})=\sigma^2\operatorname{tr}(P)=\sigma^2(n-p)$, so
+$$
+E(\mathrm{SSE}/n)=(438/442)\sigma^2,\qquad
+E\{\mathrm{SSE}/(n-p)\}=\sigma^2.
+$$
+
+Calibrate $\beta_*=\widehat\beta(y)$ and
+$\sigma_*^2=\mathrm{SSE}(y)/438$ from this fit. Simulate 2,000 independent
+datasets per law with mean $X\beta_*$. Each column below is a new response
+vector. Reusing the QR decomposition refits every column to the same design.
+
+```{r hw05-error-laws, fig.cap="The two laws have equal variance. The curves show the same chi-square reference with 438 degrees of freedom.", fig.height=3.8}
+hw5_refit <- function(law) {
+  set.seed(hw5_seeds[[law]])
+  count <- hw5_n * hw5_B
+  noise <- switch(law, gaussian = rnorm(count),
+                  uniform = runif(count, -sqrt(3), sqrt(3)))
+  mu <- drop(hw5_x %*% hw5_b)
+  y <- mu + sqrt(hw5_s2) * matrix(noise, nrow = hw5_n)
+  data.frame(sse = colSums(qr.resid(hw5_qr, y)^2),
+             area = qr.coef(hw5_qr, y)[2, ])
+}
+hw5_runs <- lapply(names(hw5_seeds), hw5_refit)
+names(hw5_runs) <- names(hw5_seeds)
+hw5_area_sample <- hw5_runs$gaussian$area
+hw5_scaled <- sapply(hw5_runs, function(run) run$sse / hw5_s2)
+hw5_var_est <- hw5_scaled * hw5_s2 / hw5_df
+knitr::kable(data.frame(target = hw5_s2, mean_estimate = colMeans(hw5_var_est),
+                        MCSE = apply(hw5_var_est, 2, sd) / sqrt(hw5_B),
+                        SD_scaled_SSE = apply(hw5_scaled, 2, sd)), digits = 6)
+hw5_bins <- pretty(range(hw5_scaled), n = 25)
+hw5_hist <- apply(hw5_scaled, 2, function(x) hist(x, breaks = hw5_bins, plot = FALSE))
+hw5_top <- max(sapply(hw5_hist, function(h) max(h$density)))
+par(mfrow = c(1, 2), mar = c(4, 4, 2, 1))
+for (law in names(hw5_hist)) {
+  plot(hw5_hist[[law]], freq = FALSE, main = paste(law, "errors"),
+       xlab = "SSE / generating variance", ylab = "Density",
+       ylim = c(0, 1.1 * hw5_top), col = "grey85", border = "white")
+  curve(dchisq(x, hw5_df), add = TRUE, lwd = 2, col = "#A64C28")
+}
+par(mfrow = c(1, 1))
+```
+
+Both averages are near `r round(hw5_s2, 5)`. Under Gaussian errors an
+orthogonal rotation gives 438 independent squared standard Normals in
+the residual sum, hence SD $\sqrt{876}\approx29.6$ on the plotted scale.
+The uniform errors have the same variance but bounded tails. Their
+standardized fourth moment is $9/5$ versus $3$ for a Normal. The trace
+calculation still applies, while the uniform histogram is narrower.
+
+### Investigation — A bounded error law {#investigate-41}
+
+Return to the twelve observations in Section 4.1. Before simulating,
+predict which features of the Ames comparison should persist when the
+design is much smaller. Here the noise variance is one.
+
+```{r twelve-residuals-start}
+set.seed(4101)
+z12 <- seq(-1, 1, length.out = 12)
+fit12 <- qr(cbind(1, z12))
+sse12 <- function(e) sum(qr.resid(fit12, 1 + z12 + e)^2)
+stopifnot(fit12$rank == 2L, sse12(rep(0, 12)) < 1e-12)
+```
+
+Generate 10,000 independent datasets under each of the standard Normal
+and uniform $(-\sqrt3,\sqrt3)$ error laws. Compare the two averages of
+SSE divided by 10. Use common histogram breaks and axes with the same
+$\chi^2_{10}$ density overlaid. Can a finite simulation establish the
+support restriction used in the lecture exercise?
+
+## What changes when we condition on the observed prices? {#hw05-q2}
+
+*Fall 2026 · HW 5, Q2*
+
+Use $Y\mid\beta,\sigma^2\sim N_n(X\beta,\sigma^2 I_n)$ and the observed
+$y$. Reuse $s^2=\sigma_*^2$ and $\widehat\beta=\beta_*$ from Q1.
+For the proper prior take $\beta\mid\sigma^2\sim N_4(0,100\sigma^2 I_4)$
+and $\sigma^2\sim\operatorname{InvGam}(2,0.04)$, with density proportional
+to $v^{-3}\exp(-0.04/v)$ for $v>0$.
+
+```{r hw05-area-inputs}
+hw5_area <- c(0, 1, 0, 0)
+hw5_prior <- list(m0 = numeric(4), v0 = 100 * diag(4), d0 = 4, s0 = 0.08)
+stopifnot(colnames(hw5_x)[which(hw5_area == 1)] == "log_area")
+```
+
+Use `reg_fit` and `contrast_law` from Section 4.2. For the returned
+$m_n,V_n,d_n,s_n$, the marginal law of $\beta_1$ is
+$t_{d_n}(m_{n,2},\sqrt{s_n V_{n,22}/d_n})$.
+A $t_\nu(m,a)$ has scale $a$ and variance $a^2\nu/(\nu-2)$ for $\nu>2$.
+
+In `reg_fit`, $d_0=4$ and $s_0=0.08$ encode the shape and scale
+$d_0/2$ and $s_0/2$. Completing the square gives
+$V_n=(0.01I_4+X^\top X)^{-1}$, $m_n=V_nX^\top y$,
+$d_n=n+4$ and $s_n=0.08+y^\top y-m_n^\top V_n^{-1}m_n$.
+
+The reference prior $p(\beta,\sigma^2)\propto1/\sigma^2$ gives a proper
+posterior here because the design has full rank, $n>p$ and SSE is positive.
+Write $e=\sqrt{s^2 Q_{22}}$. The sampling pivot
+$(\widehat\beta_1-\beta_1)/e$ and the reference posterior of
+$(\beta_1-\widehat\beta_1)/e$ both have the standard $t_{438}$ law.
+Inverting the pivot or taking posterior quantiles therefore gives the
+same endpoints $\widehat\beta_1\pm e\,t_{438,0.975}$. The reference
+posterior SD is $e\sqrt{438/436}$.
+
+```{r hw05-price-coefficient, fig.cap="Area estimates across repeated Gaussian samples. The sampling and posterior curves nearly coincide at this scale."}
+hw5_fit <- do.call(reg_fit, c(list(x = hw5_x, y = hw5_y), hw5_prior))
+hw5_law <- contrast_law(hw5_fit, hw5_area)
+hw5_se <- sqrt(hw5_s2 * hw5_Q[2, 2])
+hw5_table <- data.frame(
+  method = c("Least squares", "Proper posterior", "Reference posterior"),
+  center = c(hw5_b[2], hw5_law["center"], hw5_b[2]),
+  scale = c(hw5_se, hw5_law["scale"], hw5_se),
+  df = c(hw5_df, hw5_law["df"], hw5_df))
+hw5_table <- within(hw5_table, {
+  lower <- center + qt(.025, df) * scale
+  upper <- center + qt(.975, df) * scale
+  SE_or_SD <- scale * sqrt(df / (df - 2))
+  SE_or_SD[1] <- scale[1]
+})
+knitr::kable(hw5_table[c("method", "center", "SE_or_SD", "lower", "upper")], digits = 6)
+hist(hw5_area_sample, breaks = 32, freq = FALSE, main = "", ylim = c(0, 18),
+     col = "grey85", border = "white", xlab = "Log living-area coefficient")
+curve(dnorm(x, hw5_b[2], hw5_se), add = TRUE, col = "#266380", lwd = 3)
+curve(dt((x - hw5_law["center"]) / hw5_law["scale"], hw5_law["df"]) /
+        hw5_law["scale"], add = TRUE, col = "#D55E00", lwd = 2, lty = 2)
+legend("topright", c("Fitted sampling law", "Proper posterior"),
+       col = c("#266380", "#D55E00"), lty = 1:2, lwd = 2, bty = "n", cex = .8)
+```
+
+At fixed age and lot size, 1% more living area corresponds to about
+$100(1.01^{0.7021}-1)=0.70$% higher fitted median price. In the histogram
+the generating coefficients stay fixed and repeated samples move the
+estimate. The confidence procedure covers the fixed slope in 95% of such
+Gaussian experiments. The credible interval contains 95% of posterior
+mass given these sales. We chose the generating values from these very
+sales, so overlap of the curves cannot establish the true sampling law.
+
+## How do prior strength, center and units affect shrinkage? {#hw05-q3}
+
+*Fall 2026 · HW 5, Q3*
+
+For this comparison alone, fix $\sigma^2=\sigma_*^2$ to isolate the
+coefficient prior. Include the intercept in every prior. For
+$\beta\sim N_4(m_0,\sigma_*^2 V_0)$ the posterior is $N_4(m,\sigma_*^2 V)$,
+where
+$$
+V=(V_0^{-1}+X^\top X)^{-1},\qquad
+m=V(V_0^{-1}m_0+X^\top y).
+$$
+With $m_0=0$ and $V_0=g_0 Q$, this gives $m=c\widehat\beta$ and
+$V=cQ$ for $c=g_0/(1+g_0)$.
+
+```{r hw05-prior-choices}
+hw5_g <- c(9, 99)
+hw5_ridge <- diag(4)
+hw5_center <- c(0, 1, 0, 0)
+hw5_center_V <- diag(c(100, 0.25, 1, 1))
+hw5_A <- diag(c(1, 1, 10, 1))
+stopifnot(all(hw5_x[, "age_decades"] * 10 ==
+              hw5_sales$Yr.Sold - hw5_sales$Year.Built))
+```
+
+```{r hw05-price-shrinkage, fig.cap="Intervals conditional on the fitted variance. The dashed line marks the least-squares area estimate."}
+hw5_update <- function(V0, m0 = numeric(4), X = hw5_x) {
+  P0 <- solve(V0)
+  V <- solve(P0 + crossprod(X))
+  m <- drop(V %*% (P0 %*% m0 + crossprod(X, hw5_y)))
+  list(m = m, V = V, fitted = drop(X %*% m))
+}
+hw5_fits <- lapply(hw5_g, function(g) hw5_update(g * hw5_Q))
+names(hw5_fits) <- paste("g =", hw5_g)
+hw5_fits$Ridge <- hw5_update(hw5_ridge)
+hw5_fits$Centered <- hw5_update(hw5_center_V, hw5_center)
+hw5_intervals <- t(vapply(hw5_fits, function(fit) {
+  fit$m[2] + c(-1.96, 0, 1.96) * sqrt(hw5_s2 * fit$V[2, 2])
+}, numeric(3)))
+colnames(hw5_intervals) <- c("lower", "mean", "upper")
+knitr::kable(hw5_intervals, digits = 4)
+par(mar = c(4, 6, 1, 1))
+plot(hw5_intervals[, 2], 4:1, xlim = range(hw5_intervals), yaxt = "n",
+     pch = 19, col = "#266380", xlab = "Log living-area coefficient", ylab = "")
+axis(2, at = 4:1, labels = rownames(hw5_intervals), las = 1)
+segments(hw5_intervals[, 1], 4:1, hw5_intervals[, 3], 4:1, col = "#266380", lwd = 2)
+abline(v = hw5_b[2], lty = 2)
+hw5_zero <- hw5_update(hw5_center_V)
+c(same_covariance_zero_center = unname(hw5_zero$m[2]))
+```
+
+Increasing $g_0$ from 9 to 99 raises the retained fraction from 0.90 to
+0.99 and increases the posterior SD by a factor $\sqrt{0.99/0.90}$.
+Holding the fourth prior's covariance fixed and moving the area center
+from zero to one raises its posterior mean from 0.636 to 0.732. Without
+external evidence for unit elasticity I would use $g_0=99$ among these
+choices. It gives the prior precision $1/99$ of the sample precision in
+each design direction, including the intercept.
+
+### What if age is recorded in years?
+
+With $\widetilde X=XA$, $A=\operatorname{diag}(1,1,10,1)$, the same
+linear predictor requires $\widetilde\beta=A^{-1}\beta$. Transforming
+the ridge covariance multiplier gives
+$A^{-1}I_4(A^{-1})^\top=\operatorname{diag}(1,1,0.01,1)$.
+
+```{r hw05-price-units}
+hw5_years <- hw5_x %*% hw5_A
+hw5_preserved <- hw5_update(diag(c(1, 1, .01, 1)), X = hw5_years)
+hw5_unchanged <- hw5_update(diag(4), X = hw5_years)
+hw5_change <- function(fit) max(abs(fit$fitted - hw5_fits$Ridge$fitted))
+stopifnot(hw5_change(hw5_preserved) < 1e-10)
+c(transformed_prior = hw5_change(hw5_preserved),
+  reused_identity = hw5_change(hw5_unchanged))
+```
+
+Reusing the identity makes the prior SD of the per-year slope ten
+times as large as intended. The largest fitted log-price change is only
+0.0001401 in this dataset. A $g$-prior transforms automatically because
+$(\widetilde X^\top\widetilde X)^{-1}=A^{-1}Q(A^{-1})^\top$.
+
+# Section 4.4 — Prediction and Model Checking
+
+**Concept.** A future response has uncertainty from the regression mean and
+residual noise. Extrapolation can also reveal sensitivity to the model's
+functional form.
+
+**Example.** Compare linear and quadratic stopping-distance predictions at 15 mph
+and at 35 mph, beyond the observed range.
+
+Compute the Student intervals from the fitted model. The mean-response
+scale uses the new design row's leverage. The future-response scale
+adds the unit contribution from residual noise.
+
+```{r regression-prediction-functions}
+reg_predict <- function(fit,new_x) {
+  h <- rowSums((new_x %*% fit$vn)*new_x)
+  center <- drop(new_x %*% fit$mn)
+  width_mean <- qt(.975,fit$dn)*sqrt(fit$sn/fit$dn*h)
+  width_future <- qt(.975,fit$dn)*sqrt(fit$sn/fit$dn*(1+h))
+  data.frame(center,mean_lo=center-width_mean,mean_hi=center+width_mean,
+             future_lo=center-width_future,future_hi=center+width_future)
+}
+speeds <- c(15,35)
+z_new <- (speeds-15)/10
+linear_report <- reg_predict(fit_linear,cbind(1,z_new))
+quadratic_report <- reg_predict(fit_quadratic,cbind(1,z_new,z_new^2))
+cbind(speed=speeds,linear_report)
+cbind(speed=speeds,quadratic_report)
+stopifnot(abs(linear_report$center[1]-41.407)<.001,
+          abs(quadratic_report$center[2]-150.70)<.01)
+```
+
+```{r cars-lecture-prediction, echo=FALSE, out.width="100%", fig.cap="Lecture notes, Section 4.4. The panels compare interval targets and model forms."}
+notes_figure("section44-cars-prediction.png")
+```
+
+The new-response interval contains residual noise as well as uncertainty about
+the mean. At 35 mph, both models extrapolate beyond every observed speed; their
+disagreement is additional to the uncertainty represented within either model.
+
+## A predictive check for curvature
+
+**Concept.** A predictive check uses a discrepancy that targets a
+specific aspect of model fit and asks how unusual the observed value is
+under posterior replications.
+
+**Example.** To check curvature in the stopping-distance data, use the
+absolute coefficient of the quadratic term from an
+auxiliary least-squares fit. The same linear weights extract this coefficient
+from the observed data and every replication, so matrix multiplication is
+exactly equivalent to refitting all auxiliary regressions.
+
+```{r regression-predictive-check}
+curvature_weights <- qr.solve(x_quadratic,diag(nrow(x_quadratic)))[3,]
+t_observed <- abs(sum(curvature_weights*y_cars))
+exact_check <- function(fit) {
+  ax <- drop(crossprod(fit$x,curvature_weights))
+  center <- sum(ax*fit$mn)
+  scale <- sqrt(fit$sn/fit$dn *
+    (sum(curvature_weights^2)+drop(crossprod(ax,fit$vn %*% ax))))
+  tail_area <- pt((-t_observed-center)/scale,fit$dn) +
+    pt((center-t_observed)/scale,fit$dn)
+  list(center=center,scale=scale,df=fit$dn,tail=tail_area)
+}
+replicate_check <- function(fit,r=20000) {
+  draws <- reg_draw(fit,r)
+  means <- draws$beta %*% t(fit$x)
+  replicated <- means + sweep(matrix(rnorm(length(means)),nrow=r),
+                              1,sqrt(draws$sigma2),"*")
+  discrepancies <- abs(drop(replicated %*% curvature_weights))
+  estimate <- mean(discrepancies>=t_observed)
+  exact <- exact_check(fit)$tail
+  se <- sqrt(exact*(1-exact)/r)
+  stopifnot(abs(estimate-exact)<5*se)
+  list(discrepancies=discrepancies,estimate=estimate,exact=exact,MCSE=se)
+}
+set.seed(50012026)
+linear_check <- replicate_check(fit_linear)
+quadratic_check <- replicate_check(fit_quadratic)
+c(observed=t_observed,linear_check[c("estimate","exact","MCSE")])
+c(quadratic_check[c("estimate","exact","MCSE")])
+stopifnot(abs(t_observed-9.996)<.001,
+          abs(linear_check$exact-.126)<.001,
+          abs(quadratic_check$exact-.445)<.001)
+```
+
+```{r cars-lecture-check, echo=FALSE, out.width="100%", fig.cap="Lecture notes, Section 4.4. The right panel shows the exact discrepancy densities used to check the simulation."}
+notes_figure("section44-cars-check.png")
+```
+
+A model can reproduce this discrepancy and still miss variance changes or
+outliers. The same responses motivated the quadratic revision, so passing its
+curvature check is not independent validation.
+
+### Investigation — Curvature and extrapolation {#investigate-44}
+
+1. Fix the observed speeds. Set seed 4401 and use `replicate_check`
+   with 2,000 linear-model replications. Overlay the exact density of
+   the absolute Student contrast from `exact_check` on a density
+   histogram. Mark the observed value and compare the simulated and
+   exact upper tails in units of simulation error.
+2. In `fit_quadratic` halve and double the prior standard deviation
+   of the quadratic coefficient alone. At 15 and 35 mph compare the
+   posterior means and central intervals for mean distance. Repeat the
+   curvature check. Which conclusion is most sensitive? Use the
+   [braking handout](homework-04.html) for a separate design.
+
+## Check curvature, then predict the three larger runs
+
+Remove the intercept and the two slopes from the proposed curvature column.
+Normalize its residual to unit length. The resulting contrast $a^\top y$
+measures curvature left over after fitting the baseline. Replicated
+log losses have a Student contrast with an additional variance term of one
+because $a^\top a=1$. Use the upper tail, as in the lecture.
+
+```{r s44-scaling-check}
+direction <- qr.resid(qr(design3),design4[,"curvature"])
+direction <- direction/sqrt(sum(direction^2))
+observed_T <- sum(direction*loss)
+check_scaling <- function(fit) {
+  a <- drop(crossprod(fit$x,direction))
+  law <- contrast_law(fit,a,extra=1)
+  pt((observed_T-law["center"])/law["scale"],law["df"],lower.tail=FALSE)
+}
+checks <- vapply(list(Linear=base_fit,Curved=curved_fit),check_scaling,numeric(1))
+knitr::kable(data.frame(model=names(checks),observed=observed_T,right_tail=checks),digits=4)
+stopifnot(abs(observed_T-.0858)<.0001, max(abs(checks-c(.0139,.5040)))<.0001)
+```
+
+The linear fit rarely reproduces this much curvature. The curved fit matches
+this statistic on the same data. For a separate comparison, apply both fits to
+the three withheld configurations using the original training centers.
+
+```{r s44-scaling-prediction, fig.cap="Predictive intervals for the three held-out checkpoints, with observed losses marked by crosses. Each prediction uses only the 32 training rows."}
+future_design <- make_design(holdout)
+fits <- list(Linear=base_fit,Curved=curved_fit)
+pred <- lapply(fits, function(fit) {
+  new_x <- future_design[,seq_along(fit$mn),drop=FALSE]
+  t(apply(new_x,1,function(row)
+    exp(contrast_quantiles(contrast_law(fit,row,extra=1)))))
+})
+limits <- range(unlist(pred),holdout$loss)
+run_labels <- paste0(round(holdout$params/1e9,2),"B / ",round(holdout$tokens/1e9),"B")
+plot(1:3,holdout$loss,xlim=c(.78,3.22),ylim=limits,xaxt="n",pch=4,lwd=2,
+     xlab="Parameters / tokens",ylab="Validation loss")
+axis(1,at=1:3,labels=run_labels)
+for (i in 1:2) {
+  x <- 1:3+c(-.09,.09)[i]
+  segments(x,pred[[i]][,1],x,pred[[i]][,3],lwd=2,col=colors[i])
+  points(x,pred[[i]][,2],pch=symbols[i],col=colors[i])
+}
+legend("topright",c("Observed","Linear","Curved"),pch=c(4,symbols[1:2]),
+       col=c("black",colors[1:2]),bty="n",cex=.8)
+rmse <- vapply(pred,function(z) sqrt(mean((holdout$loss-z[,2])^2)),numeric(1))
+print(rmse)
+stopifnot(max(abs(rmse-c(.226,.056)))<.001)
+```
+
+Across these three withheld runs, the curvature term reduces median-prediction
+RMSE from 0.226 to 0.056 loss units. The comparison covers only these three
+larger configurations.
+
+## Investigation — Beijing air quality {#investigate-44-wind}
+
+Does the association between wind speed and log PM$_{2.5}$ differ
+between northerly and southerly winds? Use the
+[Wanshouxigong station file](PRSA_Data_Wanshouxigong_20130301-20170228.csv)
+from Chen (2017), [Beijing Multi-Site Air Quality](https://doi.org/10.24432/C5RK5G),
+UCI Machine Learning Repository, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Keep the CSV beside this notebook. The following calculations use
+the recorded local calendar. The fixed time zone in the code serves
+only to measure elapsed hours.
+
+**Which observations can be used?** Form a lag before dropping any
+rows. Check that the previous observation is exactly one calendar
+hour earlier. Keep spring hours with positive concentrations at both
+times, recorded weather and winds in one of the two sectors.
+
+```{r beijing-hourly-records}
+bj <- read.csv("PRSA_Data_Wanshouxigong_20130301-20170228.csv")
+bj$time <- with(bj, ISOdatetime(year, month, day, hour, 0, 0, tz = "UTC"))
+bj <- bj[order(bj$time), ]
+stopifnot(nrow(bj) == 35064, !anyDuplicated(bj$time))
+bj$lag_pm <- c(NA, head(bj$PM2.5, -1))
+bj$lag_pm[c(FALSE, diff(as.numeric(bj$time)) != 3600)] <- NA
+north <- c("WNW", "NW", "NNW", "N", "NNE", "NE", "ENE")
+south <- c("WSW", "SW", "SSW", "S", "SSE", "SE", "ESE")
+fields <- c("PM2.5", "lag_pm", "WSPM", "TEMP", "PRES", "DEWP", "RAIN")
+ok <- complete.cases(bj[fields]) & with(bj, month %in% 3:5 &
+  year %in% 2013:2016 & wd %in% c(north, south) & PM2.5 > 0 & lag_pm > 0)
+bj <- bj[ok, ]
+train_bj <- bj$year < 2016
+y_bj <- log(bj$PM2.5)
+raw_bj <- with(bj, cbind(wind = WSPM, lag = log(lag_pm),
+                        temp = TEMP, pressure = PRES, dew = DEWP))
+train_x <- raw_bj[train_bj, ]
+scaled_bj <- scale(raw_bj, center = colMeans(train_x), scale = apply(train_x, 2, sd))
+rest_bj <- with(bj, cbind(south = as.numeric(wd %in% south), rain = 1*(RAIN > 0),
+                         sine = sin(2*pi*hour/24), cosine = cos(2*pi*hour/24)))
+X_bj <- cbind(intercept = 1, scaled_bj, rest_bj)
+stopifnot(sum(train_bj) == 5474, sum(!train_bj) == 1921,
+          max(abs(colMeans(scaled_bj[train_bj, ]))) < 1e-10)
+```
+
+1. **Scale and support.** Check several lags at gaps in the retained
+   record. What would lagging after filtering have done? Compare the
+   training condition numbers of the raw and standardized matrices,
+   including the intercept and `rest_bj`. Report the temperature–pressure
+   correlation. Compare wind-speed quantiles by sector with the lecture
+   figure. Are 1 and 3 m/s well represented in both?
+2. **A common slope.** Fit the additive model by `reg_fit` on 2013–15
+   alone. Use $m_0=0$, $V_0=\operatorname{diag}(100,4,\ldots,4)$,
+   $d_0=4$ and $s_0=2$. Transform this prior to the raw coordinates
+   and verify that fitted means agree. Use a QR factorization of the
+   augmented regression if the raw normal equations lose precision.
+   Plot residuals from the posterior mean against speed by sector on
+   common axes. What pattern would call for a different slope?
+3. **An interaction.** Append standardized wind speed times the south
+   indicator with the same slope prior. Repeat the plots. Report the
+   posterior mean and central 95% interval for each sector's change
+   from 1 to 3 m/s and for their difference using `contrast_law`.
+   For each fit, estimate lag-one residual correlation only on training
+   pairs exactly one calendar hour apart. Which dependence remains?
+4. **A spring held out.** Keep both fits and the training transformation
+   fixed. Predict each retained 2016 hour in order using its recorded
+   weather and previous hour's observed concentration. Use
+   `contrast_law(fit, row, extra = 1)` for the predictive law. Include
+   the log scale correction in the Student log density. Report total
+   log score and central 95% predictive coverage for each fit. Compare
+   the mean score difference per hour and the summed differences by
+   calendar week. Is any improvement distributed across weeks? Explain
+   what this comparison adds to the coefficient contrast.
+
+---
+
+[Worked example index](../practice.html) ·
+[Separate handout — Stopping-distance predictions](homework-04.html)
+
+R `r getRversion()` · BayesComp `r utils::packageVersion('BayesComp')`

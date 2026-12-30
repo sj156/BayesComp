@@ -1,0 +1,333 @@
+---
+title: "Section 11 — Markov Chain Monte Carlo Foundations"
+subtitle: "STA5001 R Computational Companion"
+author: "STA5001 Bayesian & Computational Statistics"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: false
+    code_folding: show
+    code_download: true
+    self_contained: true
+    math_method: mathml
+---
+
+Use the same four states throughout. The holding experiments replace the original posterior by a uniform target. Enumerate every state so that simulated paths can be checked against exact transition probabilities, distances and standard errors.
+
+```{r setup}
+library(BayesComp)
+set.seed(500111)
+knitr::opts_chunk$set(fig.width=7,fig.height=3.8,dpi=120)
+blue <- "#1f6681"; orange <- "#b55b36"
+```
+
+# 11.1 Markov chains
+
+**Two unknown bits.** In state order $00,01,10,11$ the posterior masses are $(0.4,0.1,0.2,0.3)$. The proposal flips a uniformly selected bit. Given a proposal $j$ from $i$, accept with probability $\min(1,\pi_j/\pi_i)$. Use the rejected mass for the diagonal.
+
+```{r kernel}
+state <- c("00","01","10","11")
+pi_s <- setNames(c(.4,.1,.2,.3),state)
+bits <- rbind(c(0,0),c(0,1),c(1,0),c(1,1))
+distance <- as.matrix(dist(bits,method="manhattan"))
+Q <- (distance==1)/2
+mh <- function(proposal, target) {
+  stopifnot(all(target>0), min(proposal)>=0, max(abs(rowSums(proposal)-1))<1e-12)
+  proposed <- target*proposal
+  P <- pmin(proposed,t(proposed))/target
+  diag(P) <- 0
+  diag(P) <- 1-rowSums(P)
+  dimnames(P) <- list(names(target),names(target))
+  P
+}
+flip <- mh(Q,pi_s)
+uniform <- mh(matrix(.25,4,4),pi_s)
+flow <- pi_s*flip
+stopifnot(max(abs(flow-t(flow)))<1e-12, max(abs(pi_s %*% flip-pi_s))<1e-12)
+print(flip,digits=3)
+print(c(outward=flow["00","01"],inward=flow["01","00"]))
+```
+
+From $00$, $1/8$ goes to $01$ and $1/4$ to $10$. The remaining $5/8$ is a self-transition. A single chain path uses one row at a time. By multiplying **all** rows, we can compute the distribution from every starting state.
+
+## Investigation — One-way proposals {#investigate-111}
+
+For general proposals `mh` takes the smaller of the proposed stationary flows $\pi_i q_{ij}$ and $\pi_j q_{ji}$, then divides by $\pi_i$. Check that this gives the usual Hastings correction when $q_{ij}>0$. An edge with no reverse proposal must carry zero accepted flow, even if its forward probability is one.
+
+```{r directed-mh}
+around_square <- function(p) {
+  clockwise <- diag(4)[c(2,4,1,3),]
+  proposal <- p*clockwise+(1-p)*t(clockwise)
+  P <- mh(proposal,pi_s)
+  stopifnot(p>=0,p<=1)
+  if (p==1) stopifnot(max(abs(P-diag(4)))<1e-12)
+  flow <- pi_s*P
+  stopifnot(max(abs(flow-t(flow)))<1e-12)
+  stopifnot(min(P)>=-1e-12,max(abs(rowSums(P)-1))<1e-12,
+            max(abs(drop(pi_s %*% P)-pi_s))<1e-12)
+  P
+}
+stopifnot(max(abs(around_square(.5)-flip))<1e-12, all(diag(around_square(1))==1))
+```
+
+Predict the accessible states at $p=1$ before inspecting the matrix. For $p=1/2,3/4,1$, compare the stationary chance of moving with your edge calculation. Verify the two flows between $00$ and $01$ separately. Why does checking stationarity alone miss the problem at the endpoint?
+
+# 11.2 Convergence of distributions
+
+For a row distribution $\mu$, compute $\|\mu-\pi\|_{\mathrm{TV}}=\tfrac12\sum_i|\mu_i-\pi_i|$. Plot the one-bit distances from each starting point. A common component of $P^2$ gives a uniform upper bound after even numbers of steps.
+
+```{r tv}
+distances <- function(P, target, steps) {
+  law <- diag(nrow(P))
+  out <- matrix(NA_real_,steps+1,length(target),dimnames=list(0:steps,names(target)))
+  for (i in 0:steps) {
+    out[i+1,] <- rowSums(abs(sweep(law,2,target)))/2
+    law <- law %*% P
+  }
+  out
+}
+common <- apply(flip %*% flip,2,min)
+eps <- sum(common)
+print(c(common_mass=eps,common/eps))
+d <- distances(flip,pi_s,12)
+stopifnot(abs(eps-43/64)<1e-12,abs(d["1","00"]-.3)<1e-12)
+matplot(0:12,d,type="o",pch=1:4,lty=1:4,col=c(blue,orange,"grey40","#836385"),
+        xlab="Transitions",ylab="Total variation distance",main="Convergence from four starts",
+        ylim=c(0,1))
+lines(seq(0,12,2),(1-eps)^(0:6),lty=3,lwd=2)
+legend("topright",c(state,"Uniform upper bound"),lty=c(1:4,3),
+       col=c(blue,orange,"grey40","#836385","black"),bty="n",ncol=2)
+```
+
+The common mass is $43/64$. Every pair of two-step transitions can use the same draw from this component. After $m$ attempts the probability of missing all such draws is at most $(1-43/64)^m$.
+
+## Investigation — An exact answer after one update? {#investigate-112}
+
+Switch to the uniform target. The proposal `Q` already preserves this law. At each time keep one distribution per starting state.
+
+```{r holding-errors}
+flat <- setNames(rep(.25,4),state)
+hold <- function(eta) eta*diag(4)+(1-eta)*Q
+agreement <- as.numeric(bits[,1]==bits[,2])
+holding_error <- function(eta,n) {
+  law <- diag(4)
+  P <- hold(eta)
+  for (i in seq_len(n)) law <- law %*% P
+  data.frame(start=state,step=n,agreement=drop(law %*% agreement)-.5,
+             first_bit=drop(law %*% bits[,1])-.5,tv=rowSums(abs(law-.25))/2)
+}
+```
+
+Compare signed errors and total variation for times 0 through 8 at $\eta=1/2$ and $1/3$. Which events are already correct at time one? Check your recursion from each start. Repeat with $\eta=0$. Which error continues to alternate?
+
+# 11.3 Convergence speed and algorithm comparison
+
+The independence proposal selects any state uniformly. Compare worst-start total variation and the precision of two functions under the same posterior. For $n$ stationary transitions define asymptotic effective sample size as $n\,\operatorname{Var}_\pi(h)/\sigma_h^2$, where $\sigma_h^2$ is the long-run variance.
+
+```{r comparison}
+kernels <- list(flip=flip,independence=uniform)
+mix_time <- function(P) {
+  worst <- apply(distances(P,pi_s,20),1,max)
+  unname(which(worst<.1)[1]-1L)
+}
+print(sapply(kernels,mix_time))
+fns <- list(agreement=as.numeric(bits[,1]==bits[,2]),first_bit=bits[,1])
+precision <- do.call(rbind,lapply(names(kernels),function(kernel) {
+  do.call(rbind,lapply(names(fns),function(fn) {
+    p <- finite_chain_precision(kernels[[kernel]],pi_s,fns[[fn]],400)
+    data.frame(kernel,estimand=fn,as.list(p),row.names=NULL)
+  }))
+}))
+print(precision,digits=4,row.names=FALSE)
+barplot(matrix(precision$ess,2),beside=TRUE,names.arg=names(kernels),
+        col=c(blue,orange),main="Effective draws for 400 transitions",
+        ylab="Asymptotic effective sample size")
+abline(h=400,lty=3)
+legend("topright",c("Bits agree","First bit = 1"),fill=c(blue,orange),bty="n")
+```
+
+The one-bit chain takes four steps to reach worst-start TV below 0.1. Its agreement estimate has ESS about 933, while the first-bit estimate has ESS about 140. Under a one-bit proposal, agreement often alternates. Check the sign of its lag-one autocovariance below.
+
+```{r acf}
+h <- fns$agreement
+centered <- h-sum(pi_s*h)
+c(lag0=sum(pi_s*centered^2),lag1=sum(pi_s*centered*drop(flip %*% centered)))
+```
+
+The package solves $(I-P+\mathbf 1\pi^\top)g=h-\pi(h)$, then computes $\sigma_h^2=2\sum_i\pi_i\{h_i-\pi(h)\}g_i-\operatorname{Var}_\pi(h)$. A negative sum of autocovariances reduces this variance. Under a *uniform* target with no holds the bits agree every other step, giving the correct long-run mean even though the marginal distribution oscillates.
+
+## Investigation — Precision for two functions {#investigate-113}
+
+Use the **uniform** law `flat` and the same `hold(eta)` as in the preceding investigation. Compare $\eta=1/4,1/3,1/2$. For each value apply `distances(hold(eta),flat,20)` and find the first time the largest distance is at most 0.1. Now use `finite_chain_precision(hold(eta),flat,h,400)` with the third argument set first to `fns$agreement` and then to `fns$first_bit`. Rank the kernels separately by their long-run variances for the two means. Do the two functions favor the same holding probability? Is that the one you would choose for fast convergence to the target?
+
+# 11.4 Monte Carlo precision and unbiased estimation
+
+**Check the batch standard error.** For a chain started at $00$, compare the bias from discarding zero, five and 50 draws. The expected average is available by multiplying the initial row distribution by $P$. Then compare the empirical batch estimate on one long path with the exact asymptotic calculation.
+
+```{r burn}
+expected <- numeric(400)
+row <- c(1,0,0,0)
+for (i in seq_along(expected)) {
+  row <- drop(row %*% flip)
+  expected[i] <- sum(row*h)
+}
+sapply(c(0,5,50),function(discard) {
+  c(kept=400-discard,bias=mean(expected[(discard+1):400])-.7,
+    asymptotic_mcse=finite_chain_precision(flip,pi_s,h,400-discard)["mcse"])
+})
+sim <- function(P,n,start=1) {
+  path <- integer(n)
+  s <- start
+  for (i in seq_len(n)) {
+    s <- sample.int(4,1,prob=P[s,])
+    path[i] <- s
+  }
+  path
+}
+long <- h[sim(flip,20000)]
+rbind(batch_50=batch_precision(long,50)[1:2],batch_200=batch_precision(long,200)[1:2],
+      exact_asymptotic=finite_chain_precision(flip,pi_s,h,20000)[c("mean","mcse")])
+```
+
+**Rare transitions.** Multiply the symmetric flip proposal probabilities between the two values of the first bit by $0.001$. Put the freed proposal probability on the diagonal. The posterior stays fixed, but a short path can miss a whole region.
+
+```{r rare}
+slow_Q <- Q
+slow_Q[outer(bits[,1],bits[,1],"!=")] <- slow_Q[outer(bits[,1],bits[,1],"!=")]*.001
+diag(slow_Q) <- 1-rowSums(slow_Q)
+slow <- mh(slow_Q,pi_s)
+short <- bits[sim(slow,1500),1]
+plot(short,type="s",col=blue,xlab="Transitions from 00",ylab="First bit",
+     main="A bottleneck in a chain with known posterior",ylim=c(-.1,1.1))
+c(crossings=sum(diff(short)!=0),sample_mean=mean(short),posterior=sum(pi_s*bits[,1]))
+```
+
+**One unbiased estimate can fall below zero.** Follow the slide's lag-one coupling using the uniform independence proposal. Start both chains at $00$. Advance $X$ once, then use the same candidate and uniform variate to advance $X$ and $Y$ together. Once $X_t=Y_{t-1}$ their future lagged differences vanish.
+
+```{r couple}
+accept <- function(from,to,u) if (u <= min(1,pi_s[to]/pi_s[from])) to else from
+h00 <- function(s) as.integer(s==1)
+candidate <- match(c("10","11","01","11","00"),state)
+u <- c(.20,.90,.30,.20,.40)
+X <- Y <- 1
+answer <- h00(X)
+path <- data.frame()
+for (i in seq_along(candidate)) {
+  X <- accept(X,candidate[i],u[i])
+  if (i>1) Y <- accept(Y,candidate[i],u[i])
+  increment <- h00(X)-h00(Y)
+  answer <- answer+increment
+  path <- rbind(path,data.frame(t=i,X_t=state[X],Y_lag=state[Y],increment))
+}
+print(path,row.names=FALSE)
+stopifnot(answer == -2)
+```
+
+The expectation of the corrected sum is $\pi(00)=0.4$. A proposed $00$ is accepted by every state, so in each shared transition the chains can meet with probability at least $1/4$. This finite-state coupling has finite meeting-time moments. Estimate both the expected probability and the average work over independent replicates.
+
+```{r independent}
+coupled <- function() {
+  X <- accept(1,sample.int(4,1),runif(1))
+  Y <- 1
+  time <- 1L
+  result <- 1
+  while (X != Y) {
+    result <- result+h00(X)-h00(Y)
+    proposal <- sample.int(4,1); u <- runif(1)
+    X <- accept(X,proposal,u); Y <- accept(Y,proposal,u)
+    time <- time+1L
+  }
+  c(result=result,meeting=time)
+}
+runs <- replicate(5000,coupled())
+c(estimate=mean(runs[1,]),independent_mcse=sd(runs[1,])/sqrt(ncol(runs)),
+  average_meeting_time=mean(runs[2,]),negative_fraction=mean(runs[1,]<0))
+```
+
+**Explore.** Change the posterior mass at $00$ and renormalize. Rebuild the two kernels and rerun the exact calculations. Which kernel gives the smaller Monte Carlo error for the quantity you actually report?
+
+## Investigation — Two ways of limiting the work {#investigate-114}
+
+Return to the original posterior. The independence kernel `uniform` uses a uniform **proposal**. Start at $00$ at time zero. Compute the expected agreement after each update.
+
+```{r retained-agreement}
+law_u <- c(1,0,0,0)
+expected_u <- numeric(400)
+for (i in seq_along(expected_u)) {
+  law_u <- drop(law_u %*% uniform)
+  expected_u[i] <- sum(law_u*agreement)
+}
+```
+
+1. For $b=0,\ldots,20$, compare the biases of two averages using entries `b+1` through `b+10` and `b+1` through 400, respectively. Use the same kernel for both. How many updates are needed to achieve the bias tolerance in the notes while keeping ten observations?
+2. Now estimate the probability of $00$. From `runs` retain the columns with `meeting` at most two. Compare their mean correction estimate with the full mean on the **same replicates**. Check both against the corresponding expectations. Would doubling the number of replicates remove the discrepancy?
+
+# Worked example — From lag covariance to Monte Carlo error {#practice-11}
+
+## How much information is in one AR(1) path? {#hw02-q2}
+
+*Fall 2026 · HW 2, Q2*
+
+The [copy-or-refresh sampler](../section-02/section-02.html#hw02-q1)
+had geometric autocorrelations. For a stationary Gaussian AR(1) process
+$$X_t-\mu=\phi(X_{t-1}-\mu)+\varepsilon_t,\qquad
+|\phi|<1,\qquad \varepsilon_t\sim N(0,\sigma_\varepsilon^2),$$
+the independent innovations are independent of the past. Taking
+expectations yields $(1-\phi)(E[X_t]-\mu)=0$. Stationarity then gives
+$\gamma(0)=\phi^2\gamma(0)+\sigma_\varepsilon^2$. For $h\ge1$,
+$\operatorname{Cov}(\varepsilon_t,X_{t-h})=0$, so
+$$
+\gamma(h)=\phi\gamma(h-1)=\phi^h\frac{\sigma_\varepsilon^2}{1-\phi^2},
+\qquad v=\gamma(0)+2\sum_{h\ge1}\gamma(h)
+=\gamma(0)\frac{1+\phi}{1-\phi}.
+$$
+We center all pairs at $\bar X=N^{-1}\sum_t X_t$, use denominator $N$
+even with only $N-h$ pairs, then divide $\widehat\gamma(h)$ by
+$\widehat\gamma(0)$. Here $\mu=0$, $\sigma_\varepsilon^2=1-\phi^2$
+and $X_0$ is an independent standard normal. The initial draw is excluded.
+
+```{r hw02-ar1, fig.width=8, fig.height=3.6, fig.cap="Points use one 10,000-step path. The curves give the exact lag correlations."}
+set.seed(500112)
+ar_path <- function(phi, n = 10000) {
+  x <- numeric(n+1)
+  x[1] <- rnorm(1)
+  e <- rnorm(n, sd = sqrt(1-phi^2))
+  for (t in seq_len(n)) x[t+1] <- phi*x[t]+e[t]
+  x[-1]
+}
+ar_phis <- c(0, .8)
+ar_paths <- lapply(ar_phis, ar_path)
+ar_lags <- 0:20
+ar_old <- par(mfrow = c(1, 2), mar = c(4, 4, 2, 1))
+ar_summary <- Map(function(x, phi) {
+  n <- length(x)
+  z <- x - mean(x)
+  gamma_hat <- sapply(ar_lags, function(h) {
+    i <- seq_len(n-h)
+    sum(z[i] * z[i+h])/n
+  })
+  rho_hat <- gamma_hat/gamma_hat[1]
+  plot(ar_lags, phi^ar_lags, type = "l", col = "#AC482B", lwd = 2,
+       ylim = range(-.08, 1, rho_hat), main = paste("phi =", phi),
+       xlab = "Lag", ylab = "Autocorrelation")
+  points(ar_lags, rho_hat, col = "#18647F", pch = 16)
+  v <- (1+phi)/(1-phi)
+  data.frame(phi = phi, mean = mean(x), variance = gamma_hat[1],
+             iid = sqrt(1/n), adjusted = sqrt(v/n),
+             batches = unname(BayesComp::batch_precision(x, 100)["mcse"]))
+}, ar_paths, ar_phis)
+par(ar_old)
+knitr::kable(do.call(rbind, ar_summary), digits = 5)
+```
+
+Both marginals are $N(0,1)$. At $\phi=0.8$, $v=9$, so the asymptotic
+MCSE of the mean is 0.03 instead of 0.01. The effective sample size for
+this mean is about $10000/9=1111$. The batch estimate fluctuates because
+it uses just 100 batch means to estimate the long-run variance.
+
+---
+
+[Worked example index](../practice.html)
+
+R `r getRversion()` · BayesComp `r packageVersion("BayesComp")`

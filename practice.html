@@ -12,7 +12,7 @@
 
 
 
-<title>Worked examples by homework</title>
+<title>Investigations and worked examples</title>
 
 <script>// Pandoc 2.9 adds attributes on both header and div. We remove the former (to
 // be compatible with the behavior of Pandoc < 2.8).
@@ -54,9 +54,9 @@ ul.task-list{list-style: none;}
 
 
 
-<h1 class="title toc-ignore">Worked examples by homework</h1>
-<h3 class="subtitle">STA5001 · Bayesian &amp; Computational Statistics ·
-Fall 2026</h3>
+<h1 class="title toc-ignore">Investigations and worked examples</h1>
+<h3 class="subtitle">STA5001 · Bayesian &amp; Computational
+Statistics</h3>
 
 
 
@@ -73,6 +73,7 @@ col:nth-child(1) { width: 24%; }
 col:nth-child(2) { width: 60%; }
 col:nth-child(3) { width: 16%; }
 td, th { vertical-align: top; padding: .68em .65em; border-bottom: 1px solid #d7e1e5; text-align: left; }
+tr:hover { background: #f2f7f8; }
 th { font-size: .9rem; background: #eaf2f4; }
 td:first-child { font-weight: 650; }
 td:last-child { white-space: nowrap; }
@@ -87,6 +88,367 @@ td { padding: .2em 0; border: none; }
 td:last-child::before { content: "R source · "; color: #52687a; }
 }
 </style>
+<p>Start with a lecture exercise and predict the result before using the
+code. The <a href="#investigations">investigations</a> give you a
+calculation to change, check or challenge. For complete solutions to
+earlier assignments, see the <a href="#worked">worked examples</a>. The
+<a href="#handouts">six handouts</a> provide additional data
+problems.</p>
+<div id="investigations" class="section level2">
+<h2>Investigations by lecture subsection</h2>
+<p>For each subsection, try the suggested exercise in the notes. Then
+follow a link in the middle column to the computational work. Where
+several links appear, choose one. Run the notebook from the beginning to
+use the definitions in earlier examples.</p>
+<table>
+<colgroup>
+<col width="33%" />
+<col width="33%" />
+<col width="33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Start in the notes</th>
+<th>Computational investigation</th>
+<th>R source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1.1.4 · p. 15</td>
+<td><a href="section-01/section-01.html#investigate-11">Which coin is
+favored?</a></td>
+<td><a href="section-01/section-01.Rmd">§1.1</a></td>
+</tr>
+<tr class="even">
+<td>1.2.3 · p. 21</td>
+<td><a href="section-01/section-01.html#investigate-12">When does the
+decision change?</a></td>
+<td><a href="section-01/section-01.Rmd">§1.2</a></td>
+</tr>
+<tr class="odd">
+<td>1.3.1 · p. 30</td>
+<td><a href="section-01/section-01.html#investigate-13">Posterior tails
+on two scales</a></td>
+<td><a href="section-01/section-01.Rmd">§1.3</a></td>
+</tr>
+<tr class="even">
+<td>1.4.1 · p. 32</td>
+<td><a href="section-01/section-01.html#investigate-14">The stopping
+rule</a></td>
+<td><a href="section-01/section-01.Rmd">§1.4</a></td>
+</tr>
+<tr class="odd">
+<td>2.1.6 · p. 51</td>
+<td><a href="section-02/section-02.html#investigate-21">Coverage near
+zero</a></td>
+<td><a href="section-02/section-02.Rmd">§2.1</a></td>
+</tr>
+<tr class="even">
+<td>2.2.2 · p. 62</td>
+<td><a href="section-02/section-02.html#investigate-22">Two future
+counts</a></td>
+<td><a href="section-02/section-02.Rmd">§2.2</a></td>
+</tr>
+<tr class="odd">
+<td>2.3.3 · p. 71</td>
+<td><a href="section-02/section-02.html#investigate-23">Combining batch
+posteriors</a></td>
+<td><a href="section-02/section-02.Rmd">§2.3</a></td>
+</tr>
+<tr class="even">
+<td>3.1.7 · p. 94</td>
+<td><a href="section-03/section-03.html#investigate-31">A rare
+sign</a></td>
+<td><a href="section-03/section-03.Rmd">§3.1</a></td>
+</tr>
+<tr class="odd">
+<td>3.2.2 · p. 101</td>
+<td><a href="section-03/section-03.html#investigate-32">Posterior spread
+near a tie</a></td>
+<td><a href="section-03/section-03.Rmd">§3.2</a></td>
+</tr>
+<tr class="even">
+<td>3.3.3 · p. 122</td>
+<td><a href="section-03/section-03.html#investigate-33-grid">Scale
+integration</a> · <a href="section-03/section-03.html#investigate-33-joint">School
+comparisons</a> · <a href="section-03/section-03.html#investigate-33-prior">Prior
+sensitivity</a></td>
+<td><a href="section-03/section-03.Rmd">§3.3</a></td>
+</tr>
+<tr class="odd">
+<td>3.4.3 · p. 136</td>
+<td><a href="section-03/section-03.html#investigate-34">Reversing the
+correlation</a></td>
+<td><a href="section-03/section-03.Rmd">§3.4</a></td>
+</tr>
+<tr class="even">
+<td>3.5.7 · p. 156</td>
+<td><a href="section-03/section-03.html#investigate-35-joint">Joint
+simulation</a> · <a href="section-03/section-03.html#investigate-35-lkj">LKJ
+calibration</a></td>
+<td><a href="section-03/section-03.Rmd">§3.5</a></td>
+</tr>
+<tr class="odd">
+<td>4.1.1 · p. 164</td>
+<td><a href="section-04/section-04.html#investigate-41">A bounded error
+law</a></td>
+<td><a href="section-04/section-04.Rmd">§4.1</a></td>
+</tr>
+<tr class="even">
+<td>4.2.2 · p. 182</td>
+<td><a href="section-04/section-04.html#investigate-42">Aliasing and
+paired draws</a></td>
+<td><a href="section-04/section-04.Rmd">§4.2</a></td>
+</tr>
+<tr class="odd">
+<td>4.3.4 · p. 197</td>
+<td><a href="section-04/section-04.html#investigate-43">Slope
+uncertainty</a></td>
+<td><a href="section-04/section-04.Rmd">§4.3</a></td>
+</tr>
+<tr class="even">
+<td>4.4.5 · p. 208</td>
+<td><a href="section-04/section-04.html#investigate-44">Curvature and
+extrapolation</a> · <a href="section-04/section-04.html#investigate-44-wind">Beijing air
+quality</a></td>
+<td><a href="section-04/section-04.Rmd">§4.4</a></td>
+</tr>
+<tr class="odd">
+<td>5.1.2 · p. 212</td>
+<td><a href="section-05/section-05.html#investigate-51">An omitted
+candidate</a></td>
+<td><a href="section-05/section-05.Rmd">§5.1</a></td>
+</tr>
+<tr class="even">
+<td>5.2.3 · p. 220</td>
+<td><a href="section-05/section-05.html#investigate-52">Prior mass near
+the data</a></td>
+<td><a href="section-05/section-05.Rmd">§5.2</a></td>
+</tr>
+<tr class="odd">
+<td>5.3.2 · p. 227</td>
+<td><a href="section-05/section-05.html#investigate-53">Dependence among
+inclusions</a></td>
+<td><a href="section-05/section-05.Rmd">§5.3</a></td>
+</tr>
+<tr class="even">
+<td>5.4.1 · p. 241</td>
+<td><a href="section-05/section-05.html#investigate-54">Weekly
+capacity</a></td>
+<td><a href="section-05/section-05.Rmd">§5.4</a></td>
+</tr>
+<tr class="odd">
+<td>6.1.1 · p. 251</td>
+<td><a href="section-06/section-06.html#investigate-61">Paired inversion
+grids</a></td>
+<td><a href="section-06/section-06.Rmd">§6.1</a></td>
+</tr>
+<tr class="even">
+<td>6.2.1 · p. 256</td>
+<td><a href="section-06/section-06.html#investigate-62">Equal proposal
+budgets</a></td>
+<td><a href="section-06/section-06.Rmd">§6.2</a></td>
+</tr>
+<tr class="odd">
+<td>6.3.1 · p. 271</td>
+<td><a href="section-06/section-06.html#investigate-63">Weighted school
+intervals</a></td>
+<td><a href="section-06/section-06.Rmd">§6.3</a></td>
+</tr>
+<tr class="even">
+<td>7.1.1 · p. 275</td>
+<td><a href="section-07/section-07.html#investigate-71">Two
+pixels</a></td>
+<td><a href="section-07/section-07.Rmd">§7.1</a></td>
+</tr>
+<tr class="odd">
+<td>7.2.1 · p. 278</td>
+<td><a href="section-07/section-07.html#investigate-72">Two effects in
+one sweep</a></td>
+<td><a href="section-07/section-07.Rmd">§7.2</a></td>
+</tr>
+<tr class="even">
+<td>7.3.1 · p. 289</td>
+<td><a href="section-07/section-07.html#investigate-73">Correct
+marginals and an incorrect joint posterior</a></td>
+<td><a href="section-07/section-07.Rmd">§7.3</a></td>
+</tr>
+<tr class="odd">
+<td>7.4.1 · p. 300</td>
+<td><a href="section-07/section-07.html#investigate-74">Paired
+predictions</a></td>
+<td><a href="section-07/section-07.Rmd">§7.4</a></td>
+</tr>
+<tr class="even">
+<td>8.1.2 · p. 308</td>
+<td><a href="section-08/section-08.html#investigate-81">Scale priors and
+holding times</a></td>
+<td><a href="section-08/section-08.Rmd">§8.1</a></td>
+</tr>
+<tr class="odd">
+<td>8.2.1 · p. 315</td>
+<td><a href="section-08/section-08.html#investigate-82">An asymmetric
+switch</a></td>
+<td><a href="section-08/section-08.Rmd">§8.2</a></td>
+</tr>
+<tr class="even">
+<td>8.3.1 · p. 331</td>
+<td><a href="section-08/section-08.html#investigate-83">One predictive
+event</a></td>
+<td><a href="section-08/section-08.Rmd">§8.3</a></td>
+</tr>
+<tr class="odd">
+<td>8.4.1 · p. 341</td>
+<td><a href="section-08/section-08.html#investigate-84">MCMC diagnostics
+and efficiency</a></td>
+<td><a href="section-08/section-08.Rmd">§8.4</a></td>
+</tr>
+<tr class="even">
+<td>8.5.1 · p. 348</td>
+<td><a href="section-08/section-08.html#investigate-85">Paired
+dates</a></td>
+<td><a href="section-08/section-08.Rmd">§8.5</a></td>
+</tr>
+<tr class="odd">
+<td>9.1.1 · p. 356</td>
+<td><a href="section-09/section-09.html#investigate-91">Which imputation
+changes the posterior?</a></td>
+<td><a href="section-09/section-09.Rmd">§9.1</a></td>
+</tr>
+<tr class="even">
+<td>9.2.1 · p. 364</td>
+<td><a href="section-09/section-09.html#investigate-92">What do the
+extra widths tell us?</a></td>
+<td><a href="section-09/section-09.Rmd">§9.2</a></td>
+</tr>
+<tr class="odd">
+<td>9.3.1 · p. 370</td>
+<td><a href="section-09/section-09.html#investigate-93">Predicting a
+gain of ten successes</a></td>
+<td><a href="section-09/section-09.Rmd">§9.3</a></td>
+</tr>
+<tr class="even">
+<td>9.4.1 · p. 382</td>
+<td><a href="section-09/section-09.html#investigate-94">Tails at the
+crossing</a></td>
+<td><a href="section-09/section-09.Rmd">§9.4</a></td>
+</tr>
+<tr class="odd">
+<td>10.1.1 · p. 388</td>
+<td><a href="section-10/section-10.html#investigate-101">Mass and
+momentum</a></td>
+<td><a href="section-10/section-10.Rmd">§10.1</a></td>
+</tr>
+<tr class="even">
+<td>10.2.1 · p. 394</td>
+<td><a href="section-10/section-10.html#investigate-102">Which checks
+does a proposal pass?</a></td>
+<td><a href="section-10/section-10.Rmd">§10.2</a></td>
+</tr>
+<tr class="odd">
+<td>10.3.1 · p. 397</td>
+<td><a href="section-10/section-10.html#investigate-103">The cost of a
+prediction</a></td>
+<td><a href="section-10/section-10.Rmd">§10.3</a></td>
+</tr>
+<tr class="even">
+<td>10.4.1 · p. 402</td>
+<td><a href="section-10/section-10.html#investigate-104">Which
+observations are paired?</a></td>
+<td><a href="section-10/section-10.Rmd">§10.4</a></td>
+</tr>
+<tr class="odd">
+<td>11.1.1 · p. 418</td>
+<td><a href="section-11/section-11.html#investigate-111">One-way
+proposals</a></td>
+<td><a href="section-11/section-11.Rmd">§11.1</a></td>
+</tr>
+<tr class="even">
+<td>11.2.1 · p. 431</td>
+<td><a href="section-11/section-11.html#investigate-112">An exact answer
+after one update?</a></td>
+<td><a href="section-11/section-11.Rmd">§11.2</a></td>
+</tr>
+<tr class="odd">
+<td>11.3.2 · p. 444</td>
+<td><a href="section-11/section-11.html#investigate-113">Precision for
+two functions</a></td>
+<td><a href="section-11/section-11.Rmd">§11.3</a></td>
+</tr>
+<tr class="even">
+<td>11.4.1 · p. 454</td>
+<td><a href="section-11/section-11.html#investigate-114">Two ways of
+limiting the work</a></td>
+<td><a href="section-11/section-11.Rmd">§11.4</a></td>
+</tr>
+<tr class="odd">
+<td>12.1.1 · p. 465</td>
+<td><a href="section-abc/section-abc.html#investigate-121">Ordered
+departures</a></td>
+<td><a href="section-abc/section-abc.Rmd">§12.1</a></td>
+</tr>
+<tr class="even">
+<td>12.2.2 · p. 480</td>
+<td><a href="section-abc/section-abc.html#investigate-122">A weekly risk
+limit</a></td>
+<td><a href="section-abc/section-abc.Rmd">§12.2</a></td>
+</tr>
+<tr class="odd">
+<td>12.3.3 · p. 496</td>
+<td><a href="section-abc/section-abc.html#investigate-123">Validation
+mornings</a></td>
+<td><a href="section-abc/section-abc.Rmd">§12.3</a></td>
+</tr>
+<tr class="even">
+<td>12.4.2 · p. 508</td>
+<td><a href="section-abc/section-abc.html#investigate-124">The direction
+of time</a></td>
+<td><a href="section-abc/section-abc.Rmd">§12.4</a></td>
+</tr>
+<tr class="odd">
+<td>13.1.1 · p. 516</td>
+<td><a href="section-12/section-12.html#investigate-131">An accurate
+mean near a boundary</a></td>
+<td><a href="section-12/section-12.Rmd">§13.1</a></td>
+</tr>
+<tr class="even">
+<td>13.2.1 · p. 523</td>
+<td><a href="section-12/section-12.html#investigate-132">How much does
+the volume matter?</a></td>
+<td><a href="section-12/section-12.Rmd">§13.2</a></td>
+</tr>
+<tr class="odd">
+<td>14.1.1 · p. 531</td>
+<td><a href="section-13/section-13.html#investigate-141">One observation
+or two?</a></td>
+<td><a href="section-13/section-13.Rmd">§14.1</a></td>
+</tr>
+<tr class="even">
+<td>14.2.2 · p. 551</td>
+<td><a href="section-13/section-13.html#investigate-142">Posterior
+spread and simulation error</a></td>
+<td><a href="section-13/section-13.Rmd">§14.2</a></td>
+</tr>
+<tr class="odd">
+<td>14.3.5 · p. 559</td>
+<td><a href="section-13/section-13.html#investigate-143">Changing batch
+probabilities</a></td>
+<td><a href="section-13/section-13.Rmd">§14.3</a></td>
+</tr>
+<tr class="even">
+<td>14.4.1 · p. 578</td>
+<td><a href="section-13/section-13.html#investigate-144">Which words can
+we predict?</a> · <a href="section-13/section-13.html#investigate-144-digit">Can we improve a
+code without changing a generator?</a> · <a href="section-13/section-13.html#investigate-144-movie">Which title
+comes next?</a></td>
+<td><a href="section-13/section-13.Rmd">§14.4</a></td>
+</tr>
+</tbody>
+</table>
+</div>
+<div id="worked" class="section level2">
+<h2>Worked examples from Fall 2026</h2>
 <p>Choose a question to open the worked example in its notebook. The 30
 questions include derivations, executable R code, numerical checks,
 figures and interpretations. The last column links to the R Markdown
@@ -186,18 +548,80 @@ paths</a></td>
 <a href="section-12/section-12.html#taste-laplace">Laplace notebook for
 Section 13</a> to compare Laplace and exact Bayes factors for the taste
 study (<a href="section-12/section-12.Rmd">R source</a>).</p>
+</div>
+<div id="handouts" class="section level2">
+<h2>Separate handouts</h2>
+<p>These are independent data analyses, numbered by lecture section.
+Choose the shorter laboratory or braking handout when a full Eight
+Schools or Beijing analysis would take too long.</p>
+<table>
+<colgroup>
+<col width="33%" />
+<col width="33%" />
+<col width="33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>After</th>
+<th>Data and task</th>
+<th>R source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>§§1.4 and 2.1</td>
+<td><a href="section-01/homework-01.html">Admissions by department</a> ·
+Compare the observed and common department mixes.</td>
+<td><a href="section-01/homework-01.Rmd">Handout 1</a></td>
+</tr>
+<tr class="even">
+<td>§2.2</td>
+<td><a href="section-02/homework-02.html">Incidents</a> · Compare exact
+and simulated forecasts at a new exposure.</td>
+<td><a href="section-02/homework-02.Rmd">Handout 2</a></td>
+</tr>
+<tr class="odd">
+<td>§3.3</td>
+<td><a href="section-03/homework-03.html">Laboratory offsets</a> ·
+Preserve the pairing in a comparison between laboratories.</td>
+<td><a href="section-03/homework-03.Rmd">Handout 3</a></td>
+</tr>
+<tr class="even">
+<td>§4.4</td>
+<td><a href="section-04/homework-04.html">Braking distances</a> ·
+Contrast interpolation and extrapolation.</td>
+<td><a href="section-04/homework-04.Rmd">Handout 4</a></td>
+</tr>
+<tr class="odd">
+<td>§5.4</td>
+<td><a href="section-05/homework-05.html">Process loss</a> · Separate
+the two contributions to predictive variance.</td>
+<td><a href="section-05/homework-05.Rmd">Handout 5</a></td>
+</tr>
+<tr class="even">
+<td>§6.3</td>
+<td><a href="section-06/homework-06.html">Latency</a> · Compare three
+estimators of a tail probability.</td>
+<td><a href="section-06/homework-06.Rmd">Handout 6</a></td>
+</tr>
+</tbody>
+</table>
+</div>
 <div id="working-with-the-notebooks" class="section level2">
 <h2>Working with the notebooks</h2>
 <p>Keep this page in the main companion folder so the links work
 offline. Each example keeps its original homework and question number.
 The six separate files named <code>homework-NN</code> are additional
 handouts numbered by section.</p>
-<p>To run the examples, install the local <code>BayesComp</code> package
-from the same folder, along with <code>rmarkdown</code>,
-<code>BayesLogit</code> and <code>posterior</code>. The <a href="README.md">README</a> gives the installation commands. Open a
-notebook in RStudio and choose <strong>Knit</strong> or use <strong>Code
-→ Download Rmd</strong> in its HTML page. The sampling times in the
-image example depend on the machine.</p>
+<p>From R, install with
+<code>remotes::install_github(&quot;sj156/BayesComp&quot;)</code>. Run
+<code>BayesComp::companion()</code> to reopen the index offline. For an
+editable notebook and its inputs, use
+<code>BayesComp::copy_companion(12)</code>, replacing 12 with the
+lecture section you want. Use RStudio’s <strong>Knit</strong> command
+with <code>rmarkdown</code>, <code>knitr</code>, <code>BayesLogit</code>
+and <code>posterior</code> installed. See the <a href="https://github.com/sj156/BayesComp#installation">installation
+guide</a> for details. Timings depend on the machine.</p>
 </div>
 
 

@@ -24,7 +24,7 @@ notes_figure <- function(file) {
 
 Open `section-06.Rmd` in RStudio and choose **Knit**. The examples use BayesComp
 for the Eight Schools data, Gaussian calculations, and lecture figures. From
-the repository root, run `R CMD INSTALL BayesComp` in a terminal to install the
+the repository root, run `R CMD INSTALL .` in a terminal to install the
 package from this checkout before knitting.
 
 The methods answer different computational questions. Inversion turns
@@ -250,6 +250,10 @@ The fine-grid discrepancy is small relative to the MCSE here. Doubling
 the draw count would leave the grid discrepancy in place. Section 6.3
 shows how to attach dependent school effects to each draw of the scale.
 
+For an independent inversion experiment, use the
+[paired grids](#investigate-61) following the eight-batch latency
+example below.
+
 # Section 6.2 — Rejection Sampling
 
 ## A global bound for the daily-count posterior
@@ -337,6 +341,38 @@ c(observed_acceptance = n_accept / proposed, quadrature_acceptance = acceptance,
 ```{r count-construction-figure, echo=FALSE, out.width="100%", fig.cap="Lecture notes, Section 6.2. The prior supplies the proposals. The likelihood ratio is largest at 7/3."}
 notes_figure("section62-count-construction.png")
 ```
+
+## Investigation — Equal proposal budgets {#investigate-62}
+
+The run above fixes the number of acceptances. What changes if the
+budget is 10,000 proposals? Use $q_{a,1}$ with $a=2,3$. The log ratio
+below uses the same unnormalized posterior kernel as the exercise in
+Section 6.2.
+
+```{r equal-proposal-start}
+set.seed(62028)
+u_count <- runif(10000)
+v_count <- runif(length(u_count))
+log_ratio_count <- function(x, a)
+  29*log(x) - x - 52*log(x+2) - dgamma(x, a, rate=1, log=TRUE)
+stopifnot(abs(log_ratio_count(2, 2) - log_count_likelihood(2)) < 1e-10)
+```
+
+1. Use the analytic maxima $C_a$ from the exercise. For each $a$,
+   transform `u_count` by `qgamma` and compare `log(v_count)` with
+   the log ratio minus $\log C_a$. Check that no acceptance probability
+   exceeds one. Report the number accepted, the observed fraction and
+   the quadrature value $Z/C_a$. For numerical stability integrate
+   $\exp\{\log(\widetilde\pi/q_{a,1})-\log C_a\}q_{a,1}$.
+2. Average `weekly_risk` over each accepted sample. For shape 3 also
+   draw one weekly total per accepted rate by `rnbinom` with size 14
+   and mean $7\lambda$. Estimate the two MCSEs and the MCSE of their
+   **paired** difference. Compare with the quadrature reference.
+3. Reuse the accepted rates to find the smallest capacity $c$ with
+   risk at most 5% under $H_1$. At $c-1$ and $c$ report each risk,
+   its MCSE and distance from 5%. If either is close, use an independent
+   run to check the proposed capacity. Compare this decision with
+   [model averaging](../section-05/section-05.html#investigate-54).
 
 ## When an envelope fails
 
@@ -830,6 +866,37 @@ Increasing the resample size reduces the extra MCSE shown above. It
 does not improve the original weighted approximation. For a probability
 calculation, the weighted fraction is available directly.
 
+## Investigation — Weighted school intervals {#investigate-63}
+
+How much confidence should we have in the endpoints of an interval
+for $\Delta=\theta_A-\theta_E$? Use the original 4,000 joint records
+and the two weight vectors above. Keep every effect paired with its
+own scale.
+
+```{r school-interval-start}
+order_AE <- order(difference)
+cdf_AE <- vapply(priors, function(w) cumsum(w[order_AE]), numeric(length(difference)))
+stopifnot(max(abs(tail(cdf_AE, 1) - 1)) < 1e-10)
+```
+
+1. Verify the revised weights from the original log weights and the
+   prior ratio in Section 6.3. Implement the weighted quantile as the
+   first ordered difference whose cumulative mass reaches the requested
+   probability. Plot both weighted CDFs, mark 10 and report the two
+   central 95% intervals.
+2. Obtain a second CDF by averaging the conditional Normal probabilities
+   at the sampled scales. As an independent check, use `scale_integral`
+   with $b=200,50$ to integrate the same probabilities, dividing by
+   the matching normalizer. Start with $-4\le\log\tau\le8$, widen the
+   limits and check stability. Invert each CDF numerically and compare
+   the endpoints. At 10, compare the two probability estimates above
+   with quadrature in units of their own MCSEs.
+3. Repeat the experiment under independent seeds. At each quadrature
+   endpoint examine how many records carry most of the relevant
+   tail mass. Does the overall weight ESS anticipate which endpoint
+   is less stable? Explain what would happen if only the resampling
+   size were increased.
+
 ## Worked example — Three ways to sample latency {#practice-06}
 
 ### Can a plausible histogram hide a faulty sampler? {#hw07-q1}
@@ -933,6 +1000,37 @@ make that discrepancy easier to see. The last histogram agrees closely
 with the target, yet its draws come from a discrete distribution on
 the original pool. Reusing those values creates repeats and leaves
 the error in the weighted approximation.
+
+### Investigation — Paired inversion grids {#investigate-61}
+
+Use the **eight** batches above to study $p=\Pr(\theta>100\mid y)$.
+The [separate handout](homework-06.html) uses twelve batches. Hold
+the observations fixed and use the same uniforms for every inversion.
+
+```{r latency-grid-start}
+set.seed(6101)
+lat_u <- runif(10000)
+lat_F <- function(t) 1 - pnorm((t-lat_m)/lat_s, lower.tail=FALSE)/pnorm(lat_m/lat_s)
+lat_exact <- lat_m + lat_s*qnorm((1-lat_u)*pnorm(lat_m/lat_s), lower.tail=FALSE)
+lat_grids <- data.frame(T=c(120, 400, 400), h=c(40, 40, 5))
+stopifnot(min(lat_exact) >= 0, max(abs(lat_F(lat_exact) - lat_u)) < 1e-10)
+```
+
+1. Compare the exact tail with the fraction of `lat_exact` above 100
+   and its iid MCSE. Plot the sample density histogram with the exact
+   density and the threshold.
+2. On nodes $0,h,\ldots,T$ accumulate trapezoidal masses from `lat_k`.
+   Divide the cumulative sums by the final mass, including zero as
+   the initial CDF value. Interpolate linearly between nodes, extending
+   by zero and one outside the grid. Overlay the three CDFs and
+   `lat_F` on $[0,400]$ in a second panel. Invert each using `lat_u`.
+3. Tabulate the implied tail probability **before** sampling, its
+   difference from $p$ and the sampled fraction for each procedure.
+   For each grid also evaluate the tail after exact truncation at
+   $T$. Separate the truncation error from the remaining numerical
+   error. Assess differences in sampled fractions using the MCSE of
+   the paired indicator differences. Which grids are adequate at this
+   precision? What error would persist with infinitely many draws?
 
 ## Sequential weights under repeated mismatch
 

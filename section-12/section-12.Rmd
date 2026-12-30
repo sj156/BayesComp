@@ -40,6 +40,22 @@ rbind(mean=c(Exact=2, Rate=1, Log=2*exp(1/4)),
 
 On the log scale the Jacobian adds $\eta$ to the kernel, giving $2\eta-e^\eta$. Mapping the fitted Gaussian back yields a positive rate with mean $2.568$. For a posterior mean, fit the numerator $\lambda p(\lambda\mid y)$ and denominator separately. Their modes are 2 and 1. The ratio estimate is **2.081**, closer to the exact mean of 2. Which fit gives the more accurate probability above 6?
 
+## Investigation — An accurate mean near a boundary {#investigate-131}
+
+The same expansion supplies the denominator of the Laplace ratio and the Gaussian approximation. The helper returns the log integral of the unnormalized Beta kernel as well as the center and scale.
+
+```{r beta-boundary}
+beta_slice <- function(a,b) {
+  t <- a-1
+  u <- b-1
+  mode <- t/(t+u)
+  s <- sqrt(t*u/(t+u)^3)
+  c(center=mode,sd=s,log_area=t*log(mode)+u*log1p(-mode)+log(s*sqrt(2*pi)))
+}
+```
+
+Start with $a=100$ and $b=2$. Use the log areas at $(a+1,b)$ and $(a,b)$ to estimate the mean. Compare with the mode and the exact mean. For the Gaussian approximation report the mass above one and compare its probability above the **exact 90th percentile** with 0.1. Repeat as $a$ doubles, first keeping $b=2$ and then doubling $b$ with $a$. Which errors shrink together?
+
 ## Can an extra observation improve a prediction?
 
 For a car of average weight and horsepower the probability of manual transmission is $\operatorname{logit}^{-1}(\beta_0)$. Multiply the posterior kernel by this probability by appending one success at the standardized predictor pair $(0,0)$. Keep the original standardization and the independent $N(0,100)$ coefficient priors. A failure gives the complementary numerator.
@@ -424,7 +440,11 @@ between_var <- sum(w*(means-sum(w*means))^2)
 c(within=within_var, between=between_var, share=between_var/(within_var+between_var))
 ```
 
-The conditional means account for only 0.29% of the posterior variance through their variation across $s$. Does that mean we can ignore the volume of each Gaussian slice when we calculate the weights? Keep the same grid and modes, then add back $\tfrac12\log|H_s|$ to remove the determinant correction.
+The conditional means account for only 0.29% of the posterior variance through their variation across $s$.
+
+### Investigation — How much does the volume matter? {#investigate-132}
+
+Plot the log determinant against $s$. Which end of the grid has narrower slices? Predict the direction of the change in the posterior median of $\sigma$ if we omit the volume. Keep the grid, conditional modes and $-59s$ term fixed. To test your prediction add back $\tfrac12\log|H_s|$ to remove the determinant correction.
 
 ```{r slice-volume}
 median_sigma <- function(log_density) {
@@ -436,6 +456,8 @@ log_density <- components[, "log_mass"]
 c(with_volume = median_sigma(log_density),
   without_volume = median_sigma(log_density + components[, "log_det"] / 2))
 ```
+
+Repeat with half the grid spacing. Compare the change due to refinement with the difference between the two medians. Which discrepancy should survive further refinement?
 
 ### What changes for the patient with zero events?
 

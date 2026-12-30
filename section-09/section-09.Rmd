@@ -13,7 +13,7 @@ output:
     math_method: mathml
 ---
 
-Reproduce the uncertainty decomposition, the missing setosa measurement, the six exposure groups, and the Old Faithful predictive comparison. Each investigation uses the model and units of the corresponding slide. Section 9.3 requires the **BayesLogit** package for exact Pólya–Gamma draws.
+Reproduce the uncertainty decomposition, the missing setosa measurement, the six exposure groups, and the Old Faithful predictive comparison. The independent investigations use the data and priors in the lecture exercises. Section 9.3 requires the **BayesLogit** package for exact Pólya–Gamma draws.
 
 ```{r setup, message=FALSE}
 library(BayesComp)
@@ -75,6 +75,30 @@ batch_precision(tail(probit_delta, 4000), 80)
 
 The slide's quadrature reference is 49.1 percentage points. The batch-means standard error measures simulation uncertainty in the estimated mean.
 
+## Investigation — Which imputation changes the posterior? {#investigate-91}
+
+Keep $y_1=2$ throughout. The function draws $m$ missing responses with variance $c$ but uses unit precision for each of them in the second step. It returns one parameter draw per retained sweep.
+
+```{r imputation-check}
+impute_chain <- function(missing=1, c_var=1, keep=10000) {
+  theta <- 1
+  draws <- numeric(keep+500)
+  for (i in seq_along(draws)) {
+    z <- rnorm(missing,theta,sqrt(c_var))
+    theta <- rnorm(1,(2+sum(z))/(2+missing),1/sqrt(2+missing))
+    draws[i] <- theta
+  }
+  tail(draws,keep)
+}
+chain_check <- function(draws) {
+  c(mean=mean(draws),variance=var(draws),
+    lag1=cor(head(draws,-1),tail(draws,-1)))
+}
+```
+
+1. Set a seed and apply `chain_check` to chains with one missing response and $c=1/4,1,4$. Compare the estimates with your stationary calculations. Correct the second step and repeat.
+2. Return to $c=1$. Try $m=0,1,10,50$. Check all four chains against the same target mean and variance. Compare the simulation errors of the means using `batch_precision`. Which features of a long chain distinguish an invalid update from an expensive augmentation?
+
 # 9.2 Missing data and Gaussian imputation
 
 **Setosa prediction.** Mask the first sepal length in `iris`, retaining its width of 3.5 cm. Under the notes' ignorable recording model, the other 49 observations determine the conditional regression of length on width. The normal–inverse-Wishart prior has $m_0=(5,3.5)$, $\kappa_0=0.2$, $\nu_0=4$, and $S_0=0.25I$. Reexpress it as the conjugate regression of length on centered width. The conditional predictive reference is Student $t$.
@@ -132,6 +156,44 @@ c(exact=above, gibbs=unname(p_gibbs["mean"]), mcse=unname(p_gibbs["mcse"]))
 
 The exact probability of exceeding 5.2 cm is 0.2746. Withholding values that depend on their unobserved length would require specifying the recording mechanism.
 
+## Investigation — What do the extra widths tell us? {#investigate-92}
+
+Start again with all 50 setosa pairs. Withhold every fifth length by design. Use this same mask throughout. The code below takes one complete-data posterior draw and then generates lengths at specified widths. A new flower is a separate draw, even when a missing flower also has width 3.5 cm.
+
+```{r setosa-mask}
+pairs_cm <- as.matrix(flowers[,c("Sepal.Length","Sepal.Width")])
+mask <- seq(5,50,by=5)
+observed <- pairs_cm
+observed[mask,1] <- NA_real_
+draw_niw <- function(d) {
+  n <- nrow(d)
+  bar <- colMeans(d)
+  prior <- c(5,3.5)
+  S <- diag(.25,2)+crossprod(sweep(d,2,bar))+
+    .2*n/(.2+n)*tcrossprod(bar-prior)
+  V <- solve(rWishart(1,4+n,solve(S))[,,1])
+  m <- (.2*prior+n*bar)/(.2+n)
+  list(mu=drop(m+t(chol(V/(.2+n))) %*% rnorm(2)),Sigma=V)
+}
+new_length <- function(width,fit) {
+  V <- fit$Sigma
+  slope <- V[1,2]/V[2,2]
+  center <- fit$mu[1]+slope*(width-fit$mu[2])
+  rnorm(length(width),center,sqrt(V[1,1]-slope*V[1,2]))
+}
+setosa_sweep <- function(d,redraw=FALSE) {
+  fit <- draw_niw(d)
+  if (redraw) d[mask,1] <- new_length(d[mask,2],fit)
+  V <- fit$Sigma
+  list(data=d, record=c(covariance=V[1,2],rho=cov2cor(V)[1,2],
+                        prediction=new_length(3.5,fit)))
+}
+```
+
+1. Draw the parameters once from the 40 complete pairs. Use `new_length` to fill the ten gaps once. Keep this completion for one analysis and use a copy as the starting point for repeated imputation.
+2. Run `setosa_sweep` on the complete pairs alone, the fixed completion and the copy with `redraw=TRUE`. Pass the returned data to the next sweep. Save each record. For a benchmark, repeat with the original 50 pairs.
+3. For each analysis report posterior means and standard deviations for covariance and correlation, and a central 95% predictive interval at width 3.5 cm. Repeat with a new seed to check simulation error. Which intervals should agree in long runs? Which conclusions depend on the particular fixed completion?
+
 # 9.3 Pólya–Gamma augmentation for logistic regression
 
 Use the same six groups and prior. For a group, $\kappa_i=y_i-2$ and $\omega_i\mid\beta\sim\mathrm{PG}(4,x_i^\top\beta)$. The Gaussian coefficient precision is $X^\top\Omega X+I/4$. Recompute the contrast using the logistic link at **each** draw.
@@ -139,12 +201,14 @@ Use the same six groups and prior. For a group, $\kappa_i=y_i-2$ and $\omega_i\m
 ```{r logistic}
 beta <- numeric(2)
 delta <- numeric(5000)
+paired_p <- matrix(NA_real_,length(delta),2,dimnames=list(NULL,c("p0","p2")))
 for (i in seq_along(delta)) {
   weights <- BayesLogit::rpg.devroye(6, h=rep(4L,6), z=drop(X %*% beta))
   U <- chol(crossprod(X,weights*X)+diag(.25,2))
   mean_beta <- backsolve(U,forwardsolve(t(U),crossprod(X,y-2)))
   beta <- drop(mean_beta+backsolve(U,rnorm(2)))
-  delta[i] <- 100*(plogis(beta[1]+2*beta[2])-plogis(beta[1]))
+  paired_p[i,] <- plogis(beta[1]+c(0,2)*beta[2])
+  delta[i] <- 100*(paired_p[i,2]-paired_p[i,1])
 }
 summ <- function(v) c(batch_precision(tail(v,4000),80)[1:2],
                        quantile(tail(v,4000), c(.025,.975)))
@@ -179,6 +243,22 @@ rbind(probit_coarse=contrast_grid(pnorm,.08),
 ```
 
 The slide's logistic quadrature gives a mean of 49.3 points and a central interval of 23.6–75.6 points. Compare the simulated endpoints with that interval and the simulated mean with its batch error. Probit and logistic use different links, even with identical data and coefficient priors.
+
+## Investigation — Predicting a gain of ten successes {#investigate-93}
+
+The logistic loop keeps the two probabilities on the unit scale. Use the last 4,000 **pairs** to estimate $\Pr(C_2-C_0\geq10\mid y)$. For each pair, generate two independent binomial counts. The function below also gives one term in your conditional sum, for a specified value $k$ of $C_0$.
+
+```{r paired-binomials}
+p_saved <- tail(paired_p,4000)
+count_event <- function(p) {
+  as.numeric(rbinom(nrow(p),20,p[,2])-rbinom(nrow(p),20,p[,1]) >= 10)
+}
+given_k <- function(k,p) {
+  dbinom(k,20,p[,1])*pbinom(k+9,20,p[,2],lower.tail=FALSE)
+}
+```
+
+Sum `given_k` over the contributing values of $k$ within each row. Apply `batch_precision` with batches of length 80 to the simulated indicators, the conditional sums and their paired differences. How much noise is due to the new trials? Which comparison would fail if you sorted each column of `p_saved` separately?
 
 # 9.4 Bayesian finite mixture models
 
@@ -260,6 +340,44 @@ answer
 ```
 
 **Explore.** Relabel every allocation and check the three summaries. Then change the prior scale for the component means to see which summaries are most sensitive to separation.
+
+## Investigation — Tails at the crossing {#investigate-94}
+
+Use the 24 responses in the lecture table, in their original order. The lines have independent $N(0,9I)$ coefficient priors, independent inverse-Gamma residual variances with shape 3 and scale $1/2$, and Dirichlet$(1,1)$ weights. The final dimension of the returned array indexes components. Keep the intercept, slope, standard deviation and weight together when changing labels.
+
+```{r crossing-regression}
+cross_x <- rep(-2:3,each=4)
+cross_y <- as.vector(sapply(-2:3,function(x) c(x-.3,x+.3,2-x-.2,2-x+.2)))
+cross_chain <- function(B=cbind(c(0,1),c(2,-1)),burn=500,keep=3000) {
+  X <- cbind(1,cross_x)
+  y <- cross_y
+  variance <- rep(.25,2)
+  w <- c(.5,.5)
+  out <- array(NA_real_,c(keep,4,2),
+               dimnames=list(NULL,c("intercept","slope","sd","weight"),NULL))
+  for (sweep_id in seq_len(burn+keep)) {
+    score <- sapply(1:2,function(k)
+      log(w[k])+dnorm(y,drop(X %*% B[,k]),sqrt(variance[k]),log=TRUE))
+    z <- 1+rbinom(length(y),1,plogis(score[,2]-score[,1]))
+    w <- rgamma(2,1+tabulate(z,2))
+    w <- w/sum(w)
+    for (k in 1:2) {
+      xk <- X[z==k,,drop=FALSE]
+      yk <- y[z==k]
+      rss <- sum((yk-xk %*% B[,k])^2)
+      variance[k] <- 1/rgamma(1,3+length(yk)/2,rate=.5+rss/2)
+      J <- diag(1/9,2)+crossprod(xk)/variance[k]
+      m <- solve(J,crossprod(xk,yk)/variance[k])
+      B[,k] <- m+backsolve(chol(J),rnorm(2))
+    }
+    if (sweep_id>burn) out[sweep_id-burn,,] <- rbind(B,sqrt(variance),w)
+  }
+  out
+}
+```
+
+1. Run two chains from the default lines and their reverse order. In each draw evaluate the two Normal upper tails above 2.5 and average them with the current weights. Repeat at $x=1$ and $x=2$. Report the tail estimates and the batch standard error of their paired difference. Compare the chains.
+2. Exchange the two component columns in every other draw of one chain. Check the largest absolute change in the tail estimates **draw by draw**. Does the average slope of the first component pass the same check?
 
 # Worked example — Two samplers for a cancellation contrast {#practice-09}
 

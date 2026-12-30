@@ -25,7 +25,7 @@ notes_figure <- function(file) {
 Work through the examples in order. Section numbers follow the STA5001
 lecture notes, which develop the models and algorithms used here. Open
 `section-04.Rmd` in RStudio and choose **Knit** to reproduce the outputs.
-From the repository root, run `R CMD INSTALL BayesComp` in a terminal to install the matching package and figures.
+Use `BayesComp::companion()` for the full index and `BayesComp::copy_companion(4)` for a working copy.
 
 # Section 4.1 — Gaussian Linear Model Geometry
 
@@ -192,10 +192,6 @@ stopifnot(max(abs(fit_linear$mn-c(41.407,39.158))) < .001,
 notes_figure("section42-cars-update.png")
 ```
 
-**Extension:** set the two columns of a design equal, keeping a proper prior.
-Compare posterior variation along their sum and difference. Then investigate why
-replacing the proper prior by the reference kernel makes the posterior improper.
-
 ## What is the loss ratio after doubling tokens at fixed size?
 
 Use the same normal–inverse-gamma update as for stopping distance. Here the
@@ -231,6 +227,44 @@ knitr::kable(data.frame(lower=ratio[1],median=ratio[2],upper=ratio[3]),digits=4)
 
 At fixed model size the posterior median ratio is 0.9602, a roughly 4% reduction.
 This is a comparison under the fitted linear mean model over the training design.
+
+## Investigation — Aliasing and paired draws {#investigate-42}
+
+**An unobserved direction.** The five responses are $0,1,2,3,4$ at a
+single design row $(1,1)$. Work in coordinates
+$(\eta,\delta)=(\beta_1+\beta_2,\beta_1-\beta_2)$. The next design
+uses these coordinates. The conditional prior covariance is
+$\sigma^2\operatorname{diag}(2,k)$ and $\sigma^2\sim IG(2,1)$.
+
+```{r regression-alias-start}
+alias_fit <- function(k) reg_fit(cbind(rep(1, 5), rep(0, 5)), 0:4,
+                                 c(0, 0), diag(c(2, k)), 4, 2)
+alias_fits <- lapply(c(.5, 2, 8), alias_fit)
+stopifnot(qr(alias_fits[[1]]$x)$rank == 1)
+```
+
+Plot posterior medians and central 95% intervals against $k$ for each
+coordinate. Use `contrast_law` and `contrast_quantiles`. Check the
+width ratios predicted in Section 4.2 and explain what would fail with
+the reference prior.
+
+**A shared variance.** Use the separate five-observation posterior
+from the paired-draw exercise in Section 4.2. Its two coefficients
+have zero covariance. Will independent permutations preserve the
+tails of their difference?
+
+```{r regression-pair-start}
+set.seed(4202)
+pair_fit <- list(mn = c(1, 1), vn = diag(c(1/6, 1/11)), dn = 9, sn = 5)
+paired_beta <- reg_draw(pair_fit, 10000)$beta
+pair_law <- contrast_law(pair_fit, c(1, -1))
+```
+
+Permute each column independently. In common bins and on common axes
+plot the difference before and after permutation with the same exact
+Student density. Compare the covariance of the two squared deviations
+from 1 with the value you derived. Which check is more informative
+than a comparison of the two sample variances alone?
 
 # Section 4.3 — Regression Priors and Shrinkage
 
@@ -284,9 +318,16 @@ notes_figure("section43-cars-prior.png")
 ```
 
 The prior permits negative mean distances at some speeds. Diffuseness is not a
-substitute for plausible predictions. **Extension:** multiply the linear-model slope
-prior variance by four while keeping the intercept prior fixed. Compare
-negative-mean probabilities and the posterior slope interval.
+substitute for plausible predictions.
+
+### Investigation — Slope uncertainty {#investigate-43}
+
+Start with the broad stopping-distance prior. Multiply the conditional
+slope variance by four while keeping the intercept prior fixed. Use
+`reg_fit` and `contrast_law` to compare posterior slope intervals and
+compute the prior probabilities of a negative mean distance at 5 and
+15 mph. Which speed isolates the intercept? Repeat in meters with
+coherently transformed priors and check the two probabilities again.
 
 ## What happens along a narrow training design?
 
@@ -433,6 +474,26 @@ the residual sum, hence SD $\sqrt{876}\approx29.6$ on the plotted scale.
 The uniform errors have the same variance but bounded tails. Their
 standardized fourth moment is $9/5$ versus $3$ for a Normal. The trace
 calculation still applies, while the uniform histogram is narrower.
+
+### Investigation — A bounded error law {#investigate-41}
+
+Return to the twelve observations in Section 4.1. Before simulating,
+predict which features of the Ames comparison should persist when the
+design is much smaller. Here the noise variance is one.
+
+```{r twelve-residuals-start}
+set.seed(4101)
+z12 <- seq(-1, 1, length.out = 12)
+fit12 <- qr(cbind(1, z12))
+sse12 <- function(e) sum(qr.resid(fit12, 1 + z12 + e)^2)
+stopifnot(fit12$rank == 2L, sse12(rep(0, 12)) < 1e-12)
+```
+
+Generate 10,000 independent datasets under each of the standard Normal
+and uniform $(-\sqrt3,\sqrt3)$ error laws. Compare the two averages of
+SSE divided by 10. Use common histogram breaks and axes with the same
+$\chi^2_{10}$ density overlaid. Can a finite simulation establish the
+support restriction used in the lecture exercise?
 
 ## What changes when we condition on the observed prices? {#hw05-q2}
 
@@ -675,9 +736,20 @@ notes_figure("section44-cars-check.png")
 
 A model can reproduce this discrepancy and still miss variance changes or
 outliers. The same responses motivated the quadratic revision, so passing its
-curvature check is not independent validation. **Extension:** halve and double
-the prior standard deviation of the quadratic coefficient. Repeat prediction at
-15 and 35 mph and the check; report which conclusion is most sensitive.
+curvature check is not independent validation.
+
+### Investigation — Curvature and extrapolation {#investigate-44}
+
+1. Fix the observed speeds. Set seed 4401 and use `replicate_check`
+   with 2,000 linear-model replications. Overlay the exact density of
+   the absolute Student contrast from `exact_check` on a density
+   histogram. Mark the observed value and compare the simulated and
+   exact upper tails in units of simulation error.
+2. In `fit_quadratic` halve and double the prior standard deviation
+   of the quadratic coefficient alone. At 15 and 35 mph compare the
+   posterior means and central intervals for mean distance. Repeat the
+   curvature check. Which conclusion is most sensitive? Use the
+   [braking handout](homework-04.html) for a separate design.
 
 ## Check curvature, then predict the three larger runs
 
@@ -733,6 +805,77 @@ stopifnot(max(abs(rmse-c(.226,.056)))<.001)
 Across these three withheld runs, the curvature term reduces median-prediction
 RMSE from 0.226 to 0.056 loss units. The comparison covers only these three
 larger configurations.
+
+## Investigation — Beijing air quality {#investigate-44-wind}
+
+Does the association between wind speed and log PM$_{2.5}$ differ
+between northerly and southerly winds? Use the
+[Wanshouxigong station file](PRSA_Data_Wanshouxigong_20130301-20170228.csv)
+from Chen (2017), [Beijing Multi-Site Air Quality](https://doi.org/10.24432/C5RK5G),
+UCI Machine Learning Repository, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Keep the CSV beside this notebook. The following calculations use
+the recorded local calendar. The fixed time zone in the code serves
+only to measure elapsed hours.
+
+**Which observations can be used?** Form a lag before dropping any
+rows. Check that the previous observation is exactly one calendar
+hour earlier. Keep spring hours with positive concentrations at both
+times, recorded weather and winds in one of the two sectors.
+
+```{r beijing-hourly-records}
+bj <- read.csv("PRSA_Data_Wanshouxigong_20130301-20170228.csv")
+bj$time <- with(bj, ISOdatetime(year, month, day, hour, 0, 0, tz = "UTC"))
+bj <- bj[order(bj$time), ]
+stopifnot(nrow(bj) == 35064, !anyDuplicated(bj$time))
+bj$lag_pm <- c(NA, head(bj$PM2.5, -1))
+bj$lag_pm[c(FALSE, diff(as.numeric(bj$time)) != 3600)] <- NA
+north <- c("WNW", "NW", "NNW", "N", "NNE", "NE", "ENE")
+south <- c("WSW", "SW", "SSW", "S", "SSE", "SE", "ESE")
+fields <- c("PM2.5", "lag_pm", "WSPM", "TEMP", "PRES", "DEWP", "RAIN")
+ok <- complete.cases(bj[fields]) & with(bj, month %in% 3:5 &
+  year %in% 2013:2016 & wd %in% c(north, south) & PM2.5 > 0 & lag_pm > 0)
+bj <- bj[ok, ]
+train_bj <- bj$year < 2016
+y_bj <- log(bj$PM2.5)
+raw_bj <- with(bj, cbind(wind = WSPM, lag = log(lag_pm),
+                        temp = TEMP, pressure = PRES, dew = DEWP))
+train_x <- raw_bj[train_bj, ]
+scaled_bj <- scale(raw_bj, center = colMeans(train_x), scale = apply(train_x, 2, sd))
+rest_bj <- with(bj, cbind(south = as.numeric(wd %in% south), rain = 1*(RAIN > 0),
+                         sine = sin(2*pi*hour/24), cosine = cos(2*pi*hour/24)))
+X_bj <- cbind(intercept = 1, scaled_bj, rest_bj)
+stopifnot(sum(train_bj) == 5474, sum(!train_bj) == 1921,
+          max(abs(colMeans(scaled_bj[train_bj, ]))) < 1e-10)
+```
+
+1. **Scale and support.** Check several lags at gaps in the retained
+   record. What would lagging after filtering have done? Compare the
+   training condition numbers of the raw and standardized matrices,
+   including the intercept and `rest_bj`. Report the temperature–pressure
+   correlation. Compare wind-speed quantiles by sector with the lecture
+   figure. Are 1 and 3 m/s well represented in both?
+2. **A common slope.** Fit the additive model by `reg_fit` on 2013–15
+   alone. Use $m_0=0$, $V_0=\operatorname{diag}(100,4,\ldots,4)$,
+   $d_0=4$ and $s_0=2$. Transform this prior to the raw coordinates
+   and verify that fitted means agree. Use a QR factorization of the
+   augmented regression if the raw normal equations lose precision.
+   Plot residuals from the posterior mean against speed by sector on
+   common axes. What pattern would call for a different slope?
+3. **An interaction.** Append standardized wind speed times the south
+   indicator with the same slope prior. Repeat the plots. Report the
+   posterior mean and central 95% interval for each sector's change
+   from 1 to 3 m/s and for their difference using `contrast_law`.
+   For each fit, estimate lag-one residual correlation only on training
+   pairs exactly one calendar hour apart. Which dependence remains?
+4. **A spring held out.** Keep both fits and the training transformation
+   fixed. Predict each retained 2016 hour in order using its recorded
+   weather and previous hour's observed concentration. Use
+   `contrast_law(fit, row, extra = 1)` for the predictive law. Include
+   the log scale correction in the Student log density. Report total
+   log score and central 95% predictive coverage for each fit. Compare
+   the mean score difference per hour and the summed differences by
+   calendar week. Is any improvement distributed across weeks? Explain
+   what this comparison adds to the coefficient contrast.
 
 ---
 

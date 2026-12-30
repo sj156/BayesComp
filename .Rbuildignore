@@ -1,0 +1,8 @@
+^tools$
+^section-([0-9][0-9]|abc)$
+^practice[.](Rmd|html)$
+^docs$
+^README[.]md$
+^[.]github$
+^[.]gitignore$
+^[.]gitattributes$

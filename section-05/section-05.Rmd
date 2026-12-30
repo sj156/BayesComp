@@ -25,7 +25,7 @@ notes_figure <- function(file) {
 Work through the examples in order. Section numbers follow the STA5001
 lecture notes, which develop the models and algorithms used here. Open
 `section-05.Rmd` in RStudio and choose **Knit** to reproduce the outputs.
-From the repository root, run `R CMD INSTALL BayesComp` in a terminal to install the matching package and figures.
+Use `BayesComp::companion()` for the full index and `BayesComp::copy_companion(5)` for a working copy.
 
 # Section 5.1 — Relative support and absolute fit
 
@@ -50,6 +50,15 @@ legend("topleft", c("Mean 0","Mean 1"), lty = 1:2,
 ```
 
 The posterior odds compare the two proposed sampling laws. Even under the winning model the observed mean lies 4.90 standard errors above its expectation.
+
+### Investigation — An omitted candidate {#investigate-51}
+
+Suppose an earlier calibration study had specified a third candidate
+with mean 3 and the same unit variance. Give all three equal prior
+mass. Extend `means` and recompute normalized log weights, the odds
+of the original pair and the two-sided tail area for the new
+candidate. Which comparison would require a different interpretation
+if you had chosen the third mean after seeing these six observations?
 
 # Section 5.2 — Evidence and prior sensitivity
 
@@ -94,9 +103,13 @@ The two broad priors give almost the same conditional mean estimate, but
 very different evidence. As an extension, change the observed value to
 zero and explain the direction of every Bayes factor.
 
-## Twelve days of demand and one weekly capacity decision
+## Investigation — Prior mass near the data {#investigate-52}
 
-The slides use 12 artificial daily totals with equal exposure. Both models put a Gamma(2,1) shape–rate prior on the mean. The second model allows overdispersion through a negative-binomial sampling law with size 2. Integrate the same mean parameter separately under each likelihood. For a future week, all seven days share a single rate.
+In the [taste study](#hw06-q1), keep the 60 choices in 100 trials fixed. As the concentration of the symmetric Beta prior tends to zero, predict what happens to the posterior mean under the alternative and to its Bayes factor against a fair choice. Check both on a logarithmic grid. Which part of the evidence calculation would be lost if you kept only the prior kernel?
+
+## Twelve days of demand and one weekly capacity decision {#demand-evidence-example}
+
+<span id="twelve-days-of-demand-and-one-weekly-capacity-decision"></span>The slides use 12 artificial daily totals with equal exposure. Both models put a Gamma(2,1) shape–rate prior on the mean. The second model allows overdispersion through a negative-binomial sampling law with size 2. Integrate the same mean parameter separately under each likelihood. For a future week, all seven days share a single rate.
 
 ```{r demand-evidence, fig.cap="Weekly overload probabilities at each capacity. The horizontal line marks the 5% design target."}
 daily <- c(0,0,1,1,1,2,2,2,3,4,5,7)
@@ -174,8 +187,15 @@ notes_figure("section53-size-priors.png")
 ```
 
 The mixed prior gives probabilities $(1/3,1/6,1/6,1/3)$ to the four
-models. Try a beta prior with $(a_0,b_0)=(1,2)$ and compare its expected
+models.
+
+### Investigation — Dependence among inclusions {#investigate-53}
+
+Try a beta prior with $(a_0,b_0)=(1,2)$ and compare its expected
 size with the fixed-inclusion prior having the same mean inclusion rate.
+Compare the probabilities of including both predictors or neither
+one. In [Handout 05](homework-05.html), keep the four process-model
+evidences fixed while changing the prior. Which rankings change?
 
 # Section 5.4 — Exact enumeration and predictive uncertainty
 
@@ -274,6 +294,30 @@ legend('topright',c('Equal model priors','Inclusion probability 1/4'),
 As an extension, vary $g_0$ over $1,5,25$ and recompute both model
 weights and within-model predictive variances. Changing only the weights
 would miss the scale's effect on the conditional predictions.
+
+## Investigation — Weekly capacity {#investigate-54}
+
+Return to the [daily-demand calculation](#demand-evidence-example)
+in Section 5.2. Retain the two integrated forecasts, varying only the
+posterior probability $w$ of negative binomial demand.
+
+```{r weekly-capacity-start}
+mix_tail <- function(w) drop(weekly %*% c(1-w, w))
+w_grid <- sort(unique(c(seq(0, 1, .005), model_w[2])))
+stopifnot(max(abs(mix_tail(model_w[2]) - risk)) < 1e-12,
+          min(capacity) < 25, max(capacity) > 30)
+```
+
+1. At each weight find the smallest integer capacity with risk at
+   most 5%. Check the adjacent smaller capacity. Plot the resulting
+   step function and mark the fitted weight and the MAP switch.
+2. Locate each jump exactly by solving the tail equation at a fixed
+   capacity. Compare the first jump with the value obtained from the
+   rounded lecture table. How many changes in the decision would a
+   MAP forecast miss?
+3. At the fitted weight use the same within-model and between-model
+   variance decomposition as in [Handout 05](homework-05.html).
+   Which component disappears when the model is selected?
 
 ## Predict timber volume for a standing black cherry tree
 
@@ -433,7 +477,7 @@ legend("topleft", sprintf("kappa = %g, mass at 0.5 = %.3f",
 At $\kappa=20$ selecting $M_1$ predicts 0.583 versus the model average
 0.557. At $\kappa=0.02$ selecting $M_0$ predicts exactly 0.50 while
 averaging gives 0.502. The small second curve carries about 1.86% of
-the posterior probability. [Section 12](../section-12/section-12.html#taste-laplace)
+the posterior probability. [Section 13](../section-12/section-12.html#taste-laplace)
 checks how closely Laplace integration recovers these model odds.
 
 ## Which plant variables help explain ammonia loss? {#hw06-q2}
