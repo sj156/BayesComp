@@ -45,64 +45,64 @@ The [six handouts](#handouts) provide additional data problems.
 
 ## Investigations by lecture subsection {#investigations}
 
-The first column gives the exercise number or a worked example (§) in the 602-page edition of *Bayesian and Computational Statistics*. Follow a link in the middle column to try the investigation. Where several links appear, choose one. Run the notebook from the beginning to use the definitions in earlier examples.
+The first column gives the exercise number or a worked example (§) in the 599-page edition of *Bayesian and Computational Statistics*. Follow a link in the middle column to try the investigation. Where several links appear, choose one. Run the notebook from the beginning to use the definitions in earlier examples.
 
 | Start in the notes | Computational investigation | R source |
 |---|---|---|
 | 1.1.1 · p. 14 | [Which coin is favored?](section-01/section-01.html#investigate-11) | [§1.1](section-01/section-01.Rmd) |
 | 1.2.5 · p. 27 | [When does the decision change?](section-01/section-01.html#investigate-12) | [§1.2](section-01/section-01.Rmd) |
 | 1.3.1 · p. 33 | [Posterior tails on two scales](section-01/section-01.html#investigate-13) | [§1.3](section-01/section-01.Rmd) |
-| 1.4.2 · p. 36 | [The stopping rule](section-01/section-01.html#investigate-14) | [§1.4](section-01/section-01.Rmd) |
-| 2.1.6 · p. 54 | [Coverage near zero](section-02/section-02.html#investigate-21) | [§2.1](section-02/section-02.Rmd) |
-| 2.2.2 · p. 65 | [Two future counts](section-02/section-02.html#investigate-22) | [§2.2](section-02/section-02.Rmd) |
-| 2.3.4 · p. 76 | [Combining batch posteriors](section-02/section-02.html#investigate-23) | [§2.3](section-02/section-02.Rmd) |
-| 3.1.9 · p. 98 | [A rare sign](section-03/section-03.html#investigate-31) | [§3.1](section-03/section-03.Rmd) |
-| 3.2.2 · p. 104 | [Posterior spread near a tie](section-03/section-03.html#investigate-32) | [§3.2](section-03/section-03.Rmd) |
-| 3.3.4 · p. 130 | [Scale integration](section-03/section-03.html#investigate-33-grid) · [School comparisons (3.3.5)](section-03/section-03.html#investigate-33-joint) · [Prior sensitivity](section-03/section-03.html#investigate-33-prior) | [§3.3](section-03/section-03.Rmd) |
-| 3.4.2 · p. 138 | [Reversing the correlation](section-03/section-03.html#investigate-34) | [§3.4](section-03/section-03.Rmd) |
-| 3.5.7 · p. 159 | [Joint simulation](section-03/section-03.html#investigate-35-joint) · [LKJ calibration (3.5.9)](section-03/section-03.html#investigate-35-lkj) | [§3.5](section-03/section-03.Rmd) |
-| 4.1.2 · p. 172 | [A bounded error law](section-04/section-04.html#investigate-41) | [§4.1](section-04/section-04.Rmd) |
-| 4.2.3 · p. 187 | [Aliasing and paired draws (4.2.3–4.2.4)](section-04/section-04.html#investigate-42) | [§4.2](section-04/section-04.Rmd) |
-| 4.3.2 · p. 195 | [Slope uncertainty](section-04/section-04.html#investigate-43) | [§4.3](section-04/section-04.Rmd) |
-| 4.4.3 · p. 208 | [Curvature and extrapolation](section-04/section-04.html#investigate-44) · [Beijing air quality (4.4.5)](section-04/section-04.html#investigate-44-wind) | [§4.4](section-04/section-04.Rmd) |
-| 5.1.2 · p. 215 | [An omitted candidate](section-05/section-05.html#investigate-51) | [§5.1](section-05/section-05.Rmd) |
-| 5.2.3 · p. 223 | [Prior mass near the data](section-05/section-05.html#investigate-52) | [§5.2](section-05/section-05.Rmd) |
-| 5.3.2 · p. 230 | [Dependence among inclusions](section-05/section-05.html#investigate-53) | [§5.3](section-05/section-05.Rmd) |
-| 5.4.1 · p. 244 | [Weekly capacity](section-05/section-05.html#investigate-54) | [§5.4](section-05/section-05.Rmd) |
-| 6.1.1 · p. 254 | [Paired inversion grids](section-06/section-06.html#investigate-61) | [§6.1](section-06/section-06.Rmd) |
-| 6.2.1 · p. 259 | [Equal proposal budgets](section-06/section-06.html#investigate-62) | [§6.2](section-06/section-06.Rmd) |
-| 6.3.1 · p. 274 | [Weighted school intervals](section-06/section-06.html#investigate-63) | [§6.3](section-06/section-06.Rmd) |
-| 7.1.1 · p. 279 | [Two pixels](section-07/section-07.html#investigate-71) | [§7.1](section-07/section-07.Rmd) |
-| §7.2.3 · p. 284 | [Two effects in one sweep](section-07/section-07.html#investigate-72) | [§7.2](section-07/section-07.Rmd) |
-| 7.3.1 · p. 293 | [Correct marginals and an incorrect joint posterior](section-07/section-07.html#investigate-73) | [§7.3](section-07/section-07.Rmd) |
-| 7.4.1 · p. 304 | [Paired predictions](section-07/section-07.html#investigate-74) | [§7.4](section-07/section-07.Rmd) |
-| 8.1.1 · p. 309 | [Scale priors and holding times (8.1.1–8.1.2)](section-08/section-08.html#investigate-81) | [§8.1](section-08/section-08.Rmd) |
-| 8.2.1 · p. 319 | [An asymmetric switch](section-08/section-08.html#investigate-82) | [§8.2](section-08/section-08.Rmd) |
-| §8.3.7 · p. 334 | [One predictive event](section-08/section-08.html#investigate-83) | [§8.3](section-08/section-08.Rmd) |
-| 8.4.1 · p. 345 | [MCMC diagnostics and efficiency](section-08/section-08.html#investigate-84) · [Matched proposal counts (8.1.3)](section-08/section-08.html#investigate-81-cost) | [§8.4](section-08/section-08.Rmd) |
-| 8.5.1 · p. 352 | [Paired dates](section-08/section-08.html#investigate-85) | [§8.5](section-08/section-08.Rmd) |
-| 9.1.1 · p. 360 | [Which imputation changes the posterior?](section-09/section-09.html#investigate-91) | [§9.1](section-09/section-09.Rmd) |
-| 9.2.1 · p. 368 | [What do the extra widths tell us?](section-09/section-09.html#investigate-92) | [§9.2](section-09/section-09.Rmd) |
-| 9.3.1 · p. 374 | [Predicting a gain of ten successes](section-09/section-09.html#investigate-93) | [§9.3](section-09/section-09.Rmd) |
-| 9.4.1 · p. 386 | [Tails at the crossing](section-09/section-09.html#investigate-94) | [§9.4](section-09/section-09.Rmd) |
-| 10.1.1 · p. 393 | [Mass and momentum](section-10/section-10.html#investigate-101) | [§10.1](section-10/section-10.Rmd) |
-| 10.2.1 · p. 399 | [Which checks does a proposal pass?](section-10/section-10.html#investigate-102) | [§10.2](section-10/section-10.Rmd) |
-| 10.3.1 · p. 402 | [The cost of a prediction](section-10/section-10.html#investigate-103) | [§10.3](section-10/section-10.Rmd) |
-| 10.4.1 · p. 408 | [Which observations are paired?](section-10/section-10.html#investigate-104) | [§10.4](section-10/section-10.Rmd) |
-| 11.1.1 · p. 424 | [One-way proposals](section-11/section-11.html#investigate-111) | [§11.1](section-11/section-11.Rmd) |
-| 11.2.1 · p. 437 | [An exact answer after one update?](section-11/section-11.html#investigate-112) | [§11.2](section-11/section-11.Rmd) |
-| 11.3.2 · p. 451 | [Precision for two functions](section-11/section-11.html#investigate-113) | [§11.3](section-11/section-11.Rmd) |
-| 11.4.1 · p. 460 | [Two ways of limiting the work](section-11/section-11.html#investigate-114) | [§11.4](section-11/section-11.Rmd) |
-| 12.1.1 · p. 471 | [Ordered departures](section-abc/section-abc.html#investigate-121) | [§12.1](section-abc/section-abc.Rmd) |
-| 12.2.3 · p. 487 | [A weekly risk limit](section-abc/section-abc.html#investigate-122) | [§12.2](section-abc/section-abc.Rmd) |
-| 12.3.3 · p. 503 | [Validation mornings](section-abc/section-abc.html#investigate-123) | [§12.3](section-abc/section-abc.Rmd) |
-| 12.4.2 · p. 515 | [The direction of time](section-abc/section-abc.html#investigate-124) | [§12.4](section-abc/section-abc.Rmd) |
-| 13.1.1 · p. 523 | [An accurate mean near a boundary](section-12/section-12.html#investigate-131) | [§13.1](section-12/section-12.Rmd) |
-| 13.2.1 · p. 530 | [How much does the volume matter?](section-12/section-12.html#investigate-132) | [§13.2](section-12/section-12.Rmd) |
-| 14.1.1 · p. 539 | [One observation or two?](section-13/section-13.html#investigate-141) | [§14.1](section-13/section-13.Rmd) |
-| 14.2.2 · p. 559 | [Posterior spread and simulation error](section-13/section-13.html#investigate-142) | [§14.2](section-13/section-13.Rmd) |
-| 14.3.5 · p. 568 | [Changing batch probabilities](section-13/section-13.html#investigate-143) | [§14.3](section-13/section-13.Rmd) |
-| 14.4.1 · p. 588 | [Which title comes next?](section-13/section-13.html#investigate-144-movie) · [Which words can we predict?](section-13/section-13.html#investigate-144) · [Can we improve a code without changing a generator?](section-13/section-13.html#investigate-144-digit) | [§14.4](section-13/section-13.Rmd) |
+| 1.4.2 · p. 35 | [The stopping rule](section-01/section-01.html#investigate-14) | [§1.4](section-01/section-01.Rmd) |
+| 2.1.6 · p. 53 | [Coverage near zero](section-02/section-02.html#investigate-21) | [§2.1](section-02/section-02.Rmd) |
+| 2.2.2 · p. 64 | [Two future counts](section-02/section-02.html#investigate-22) | [§2.2](section-02/section-02.Rmd) |
+| 2.3.4 · p. 75 | [Combining batch posteriors](section-02/section-02.html#investigate-23) | [§2.3](section-02/section-02.Rmd) |
+| 3.1.9 · p. 97 | [A rare sign](section-03/section-03.html#investigate-31) | [§3.1](section-03/section-03.Rmd) |
+| 3.2.2 · p. 103 | [Posterior spread near a tie](section-03/section-03.html#investigate-32) | [§3.2](section-03/section-03.Rmd) |
+| 3.3.4 · p. 128 | [Scale integration](section-03/section-03.html#investigate-33-grid) · [School comparisons (3.3.5)](section-03/section-03.html#investigate-33-joint) · [Prior sensitivity](section-03/section-03.html#investigate-33-prior) | [§3.3](section-03/section-03.Rmd) |
+| 3.4.2 · p. 136 | [Reversing the correlation](section-03/section-03.html#investigate-34) | [§3.4](section-03/section-03.Rmd) |
+| 3.5.7 · p. 157 | [Joint simulation](section-03/section-03.html#investigate-35-joint) · [LKJ calibration (3.5.9)](section-03/section-03.html#investigate-35-lkj) | [§3.5](section-03/section-03.Rmd) |
+| 4.1.2 · p. 170 | [A bounded error law](section-04/section-04.html#investigate-41) | [§4.1](section-04/section-04.Rmd) |
+| 4.2.3 · p. 185 | [Aliasing and paired draws (4.2.3–4.2.4)](section-04/section-04.html#investigate-42) | [§4.2](section-04/section-04.Rmd) |
+| 4.3.2 · p. 193 | [Slope uncertainty](section-04/section-04.html#investigate-43) | [§4.3](section-04/section-04.Rmd) |
+| 4.4.3 · p. 206 | [Curvature and extrapolation](section-04/section-04.html#investigate-44) · [Beijing air quality (4.4.5)](section-04/section-04.html#investigate-44-wind) | [§4.4](section-04/section-04.Rmd) |
+| 5.1.2 · p. 213 | [An omitted candidate](section-05/section-05.html#investigate-51) | [§5.1](section-05/section-05.Rmd) |
+| 5.2.3 · p. 221 | [Prior mass near the data](section-05/section-05.html#investigate-52) | [§5.2](section-05/section-05.Rmd) |
+| 5.3.2 · p. 228 | [Dependence among inclusions](section-05/section-05.html#investigate-53) | [§5.3](section-05/section-05.Rmd) |
+| 5.4.1 · p. 242 | [Weekly capacity](section-05/section-05.html#investigate-54) | [§5.4](section-05/section-05.Rmd) |
+| 6.1.1 · p. 252 | [Paired inversion grids](section-06/section-06.html#investigate-61) | [§6.1](section-06/section-06.Rmd) |
+| 6.2.1 · p. 257 | [Equal proposal budgets](section-06/section-06.html#investigate-62) | [§6.2](section-06/section-06.Rmd) |
+| 6.3.1 · p. 272 | [Weighted school intervals](section-06/section-06.html#investigate-63) | [§6.3](section-06/section-06.Rmd) |
+| 7.1.1 · p. 276 | [Two pixels](section-07/section-07.html#investigate-71) | [§7.1](section-07/section-07.Rmd) |
+| §7.2.3 · p. 282 | [Two effects in one sweep](section-07/section-07.html#investigate-72) | [§7.2](section-07/section-07.Rmd) |
+| 7.3.1 · p. 291 | [Correct marginals and an incorrect joint posterior](section-07/section-07.html#investigate-73) | [§7.3](section-07/section-07.Rmd) |
+| 7.4.1 · p. 302 | [Paired predictions](section-07/section-07.html#investigate-74) | [§7.4](section-07/section-07.Rmd) |
+| 8.1.1 · p. 307 | [Scale priors and holding times (8.1.1–8.1.2)](section-08/section-08.html#investigate-81) | [§8.1](section-08/section-08.Rmd) |
+| 8.2.1 · p. 317 | [An asymmetric switch](section-08/section-08.html#investigate-82) | [§8.2](section-08/section-08.Rmd) |
+| §8.3.7 · p. 332 | [One predictive event](section-08/section-08.html#investigate-83) | [§8.3](section-08/section-08.Rmd) |
+| 8.4.1 · p. 343 | [MCMC diagnostics and efficiency](section-08/section-08.html#investigate-84) · [Matched proposal counts (8.1.3)](section-08/section-08.html#investigate-81-cost) | [§8.4](section-08/section-08.Rmd) |
+| 8.5.1 · p. 350 | [Paired dates](section-08/section-08.html#investigate-85) | [§8.5](section-08/section-08.Rmd) |
+| 9.1.1 · p. 358 | [Which imputation changes the posterior?](section-09/section-09.html#investigate-91) | [§9.1](section-09/section-09.Rmd) |
+| 9.2.1 · p. 365 | [What do the extra widths tell us?](section-09/section-09.html#investigate-92) | [§9.2](section-09/section-09.Rmd) |
+| 9.3.1 · p. 372 | [Predicting a gain of ten successes](section-09/section-09.html#investigate-93) | [§9.3](section-09/section-09.Rmd) |
+| 9.4.1 · p. 383 | [Tails at the crossing](section-09/section-09.html#investigate-94) | [§9.4](section-09/section-09.Rmd) |
+| 10.1.1 · p. 391 | [Mass and momentum](section-10/section-10.html#investigate-101) | [§10.1](section-10/section-10.Rmd) |
+| 10.2.1 · p. 396 | [Which checks does a proposal pass?](section-10/section-10.html#investigate-102) | [§10.2](section-10/section-10.Rmd) |
+| 10.3.1 · p. 399 | [The cost of a prediction](section-10/section-10.html#investigate-103) | [§10.3](section-10/section-10.Rmd) |
+| 10.4.1 · p. 405 | [Which observations are paired?](section-10/section-10.html#investigate-104) | [§10.4](section-10/section-10.Rmd) |
+| 11.1.1 · p. 421 | [One-way proposals](section-11/section-11.html#investigate-111) | [§11.1](section-11/section-11.Rmd) |
+| 11.2.1 · p. 434 | [An exact answer after one update?](section-11/section-11.html#investigate-112) | [§11.2](section-11/section-11.Rmd) |
+| 11.3.2 · p. 448 | [Precision for two functions](section-11/section-11.html#investigate-113) | [§11.3](section-11/section-11.Rmd) |
+| 11.4.1 · p. 457 | [Two ways of limiting the work](section-11/section-11.html#investigate-114) | [§11.4](section-11/section-11.Rmd) |
+| 12.1.1 · p. 468 | [Ordered departures](section-abc/section-abc.html#investigate-121) | [§12.1](section-abc/section-abc.Rmd) |
+| 12.2.3 · p. 484 | [A weekly risk limit](section-abc/section-abc.html#investigate-122) | [§12.2](section-abc/section-abc.Rmd) |
+| 12.3.3 · p. 500 | [Validation mornings](section-abc/section-abc.html#investigate-123) | [§12.3](section-abc/section-abc.Rmd) |
+| 12.4.2 · p. 512 | [The direction of time](section-abc/section-abc.html#investigate-124) | [§12.4](section-abc/section-abc.Rmd) |
+| 13.1.1 · p. 520 | [An accurate mean near a boundary](section-12/section-12.html#investigate-131) | [§13.1](section-12/section-12.Rmd) |
+| 13.2.1 · p. 527 | [How much does the volume matter?](section-12/section-12.html#investigate-132) | [§13.2](section-12/section-12.Rmd) |
+| 14.1.1 · p. 536 | [One observation or two?](section-13/section-13.html#investigate-141) | [§14.1](section-13/section-13.Rmd) |
+| 14.2.2 · p. 556 | [Posterior spread and simulation error](section-13/section-13.html#investigate-142) | [§14.2](section-13/section-13.Rmd) |
+| 14.3.5 · p. 565 | [Changing batch probabilities](section-13/section-13.html#investigate-143) | [§14.3](section-13/section-13.Rmd) |
+| 14.4.1 · p. 585 | [Which title comes next?](section-13/section-13.html#investigate-144-movie) · [Which words can we predict?](section-13/section-13.html#investigate-144) · [Can we improve a code without changing a generator?](section-13/section-13.html#investigate-144-digit) | [§14.4](section-13/section-13.Rmd) |
 
 ## Worked examples from Fall 2026 {#worked}
 

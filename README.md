@@ -17,7 +17,7 @@ companion()
 ```
 
 The index opens in your browser. It gives a starting exercise or worked
-example and page number for each of the 54 subsections in the 602-page
+example and page number for each of the 54 subsections in the 599-page
 edition of *Bayesian and Computational Statistics*.
 Use a lecture number to go directly to a notebook.
 
