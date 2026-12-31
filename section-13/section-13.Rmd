@@ -563,14 +563,15 @@ draw(pixels[3,],"Prior draw")
 
 ## Investigation — Which title comes next? {#investigate-144-movie}
 
-For two withheld favorites, compare lists that place them at ranks $(3,4)$ and $(1,5)$. Recall counts how many appear on the first screen. Normalized discounted cumulative gain (NDCG) gives more credit to higher positions.
+For two withheld favorites, compare lists that place them at ranks $(3,4)$ and $(1,5)$. Following the book, divide the number of hits by the largest possible number on that screen, $\min(k,|H_u|)$. Normalized discounted cumulative gain (NDCG) gives more credit to higher positions.
 
 ```{r first-screen}
 quality <- function(r,k=4) {
   gain <- function(rank) sum(1/log2(1+rank))
-  c(recall=mean(r<=k),NDCG=gain(r[r<=k])/gain(seq_len(min(k,length(r)))))
+  c(recall=sum(r<=k)/min(k,length(r)),NDCG=gain(r[r<=k])/gain(seq_len(min(k,length(r)))))
 }
 rbind(A=quality(c(3,4)),B=quality(c(1,5)))
+stopifnot(quality(c(1,5),1)["recall"] == 1, quality(c(1,5),4)["recall"] == 0.5)
 ```
 
 **The time of prediction.** Consider a short illustrative viewing history, recorded from left to right. Withhold the fourth choice. Compare a split that reveals every other choice with one made just before the fourth choice. In both cases the target is the same. Which titles were eligible to appear on the screen?

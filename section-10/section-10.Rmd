@@ -228,7 +228,7 @@ Here we fix the hidden weights and biases at the posterior mode fitted to clean
 training images. We learn only the four output coefficients, so all posterior
 uncertainty is conditional on the fitted hidden layer.
 
-```{r hw10-images, echo=FALSE, out.width="70%", fig.align="center", fig.cap="Airplane 90 and automobile 114. Each pair shows the clean image followed by severe contrast loss."}
+```{r hw10-images, echo=FALSE, out.width="92%", fig.align="center", fig.cap="Hidden responses for two test photographs. Each line connects one feature before and after contrast loss. Which changes sign for both images?"}
 knitr::include_graphics(system.file("figures", "cifar_examples.png",
                                     package = "BayesComp", mustWork = TRUE))
 ```

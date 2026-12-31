@@ -172,7 +172,7 @@ round(rbind(pooled=check(seq_len(nrow(test))),
             t(vapply(split(seq_len(nrow(test)),groups),check,numeric(6)))),3)
 ```
 
-The standard errors condition on the reference bank. How would you include the variation due to constructing that bank? Which rule could pass a pooled check even if you shuffled all the recorded outcomes?
+The standard errors condition on the reference bank. How would you include the variation due to constructing that bank? Shuffle the recorded outcomes among the test mornings, keeping the predictions fixed. Why does the pooled mean discrepancy stay the same for both rules? Which group comparisons and standard errors can change?
 
 **A fixed simulation budget.** Return to the morning in the lecture. Overload requires $\lambda>.4$. A proposal draws above $.4$ with probability $q$ and is uniform within each half of the prior range. The prior assigns probability $1/2$ to each half. Keep the same matching rule when changing $q$.
 

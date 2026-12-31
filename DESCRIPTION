@@ -1,6 +1,6 @@
 Package: BayesComp
 Title: Computational Companion for STA5001
-Version: 0.6.0
+Version: 0.6.1
 Authors@R: person("Sheng", "Jiang", email = "jiangsheng@cuhk.edu.cn",
     role = c("aut", "cre"))
 Description: Offline lecture notebooks, datasets and reusable computations

@@ -159,7 +159,7 @@ Small proposals move often but cover little ground. Large proposals frequently l
 
 ## Proposal shape in the lake-acidity mixture
 
-Use the 155 log acidity measurements from the EPA Eastern Lake Survey in north-central Wisconsin, as tabulated by Richardson and Green from the survey described by Crawford et al. (1992). Fit the two-Gaussian mixture from the lecture. The five coordinates are a logit weight, two means centered at 5, and two log standard deviations. Independent Gaussian prior SDs are $2,2,2,0.75,0.75$, with log-SD prior centers $\log(0.6)$. Compare two fixed random walks at the same number of likelihood evaluations.
+Use $Y=\log(\mathrm{ANC}+50)$, where ANC is acid-neutralizing capacity in $\mu$eq/L, for the 155 lakes from the EPA Eastern Lake Survey in north-central Wisconsin, as tabulated by Richardson and Green from the survey described by Crawford et al. (1992). Fit the two-Gaussian mixture from the lecture. The five coordinates are a logit weight, two means centered at 5, and two log standard deviations. Independent Gaussian prior SDs are $2,2,2,0.75,0.75$, with log-SD prior centers $\log(0.6)$. Compare two fixed random walks at the same number of likelihood evaluations.
 
 ```{r lake-proposals,fig.cap="Top: the 155 observations and a mixture evaluated at the fitted mode. Bottom: traces of the same predictive probability from two fixed random walks.",fig.height=6}
 get_data <- function(name) read.csv(system.file("extdata",name,package="BayesComp",mustWork=TRUE))
@@ -197,7 +197,7 @@ pred <- function(b) {
 predictive <- sapply(comparison,pred)
 print(sapply(1:2,function(j) batch_precision(predictive[501:5000,j],100)))
 par(mfrow=c(2,1),mar=c(3.4,4,1.2,1))
-hist(lake,freq=FALSE,breaks=20,col="grey85",border="white",main="",xlab="Log acidity index")
+hist(lake,freq=FALSE,breaks=20,col="grey85",border="white",main="",xlab="log(ANC + 50)")
 curve(plogis(fit_mode[1])*dnorm(x,5+fit_mode[2],exp(fit_mode[4]))+
       plogis(-fit_mode[1])*dnorm(x,5+fit_mode[3],exp(fit_mode[5])),add=TRUE,col="#266380",lwd=2)
 matplot(predictive[1:600,],type="l",lty=1:2,col=c("#266380","#A64C28"),
@@ -211,7 +211,7 @@ Both walks start at the same local fit. Their batch errors describe exploration 
 ### Investigation — One predictive event {#investigate-83}
 
 For each lake proposal repeat the comparison from dispersed starts
-and independent seeds. Hold the event fixed at log acidity below 4.5.
+and independent seeds. Hold the event fixed at $Y<4.5$, or ANC below about $40\,\mu$eq/L.
 Count one new likelihood evaluation per proposal, caching the current
 value. Report the estimated probability and its batch MCSE at equal
 evaluation counts. Does the ordering by squared displacement agree
@@ -256,7 +256,7 @@ stopifnot(length(trial)==22000, all(is.finite(trial)))
    to halve each MCSE. Extend a run to test the prediction. Relate the
    assumptions to the Galaxy Zoo precision exercise. As an extension, repeat the calculation for the 90th percentile. Which indicator and which density value enter its Monte Carlo error?
 
-## Investigation — Matched proposal counts
+## Investigation — Matched proposal counts {#investigate-81-cost}
 
 Use the daily-count model from Section 6.2. The likelihood below
 omits the same constant throughout. Count one evaluation for each

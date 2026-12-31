@@ -1,7 +1,7 @@
 # BayesComp
 
 The R package for STA5001 Bayesian & Computational Statistics includes 14
-lecture notebooks, 60 investigations, 30 worked homework questions and six
+lecture notebooks, 61 investigations, 30 worked homework questions and six
 additional handouts. You can read them offline, then edit and run the code
 on your own copy of the data.
 
@@ -16,8 +16,9 @@ library(BayesComp)
 companion()
 ```
 
-The index opens in your browser. It pairs a printed exercise and page
-number with the computational work for each of the 54 lecture subsections.
+The index opens in your browser. It gives a starting exercise or worked
+example and page number for each of the 54 subsections in the 602-page
+edition of *Bayesian and Computational Statistics*.
 Use a lecture number to go directly to a notebook.
 
 ```r
